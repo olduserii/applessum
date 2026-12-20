@@ -1,36 +1,25 @@
 import { useMemo, useState } from 'react';
 import { CheckCircle2, Download } from 'lucide-react';
 import { IOSSimulator } from './components/IOSSimulator';
-import { ManifestWorkbench, type ManifestFormState } from './components/ManifestWorkbench';
 import { OverviewSection } from './components/OverviewSection';
 import { SwiftCodeViewer } from './components/SwiftCodeViewer';
 import { ALL_SWIFT_PROJECT_FILES } from './data/swiftProjectFiles';
 import { buildZipBlob, triggerDownloadBlob } from './utils/zipBuilder';
 
-type WorkspaceTab = 'overview' | 'code' | 'simulator' | 'manifest';
+type WorkspaceTab = 'overview' | 'code' | 'simulator';
 
 const NAV_ITEMS: { id: WorkspaceTab; label: string }[] = [
   { id: 'overview', label: 'Обзор порта' },
   { id: 'code', label: 'Исходники Swift' },
   { id: 'simulator', label: 'Симулятор iOS' },
-  { id: 'manifest', label: 'Manifest plist' },
 ];
 
 export default function App() {
   const [activeTab, setActiveTab] = useState<WorkspaceTab>('overview');
   const [selectedFilePath, setSelectedFilePath] = useState<string>(
-    'Appleseum/Core/LocalOTAServer.swift'
+    'Appleseum/Core/AppleStoreClient.swift'
   );
   const [toast, setToast] = useState<string | null>(null);
-
-  const [manifestForm, setManifestForm] = useState<ManifestFormState>({
-    title: 'Удалённое приложение (архив)',
-    bundleId: 'com.example.delistedapp',
-    version: '4.12.0',
-    ipaUrl: 'https://127.0.0.1:8443/appleseum/ipa/d1a2b3c4.ipa',
-    manifestUrl: 'https://127.0.0.1:8443/appleseum/manifest/d1a2b3c4.plist',
-    iconUrl: '',
-  });
 
   const totalLines = useMemo(
     () =>
@@ -54,10 +43,10 @@ export default function App() {
         path: file.path.startsWith('.github/') ? file.path : `ios/${file.path}`,
         content: file.content,
       })),
-      'Appleseum-iOS27-v1.2.1'
+      'Appleseum-iOS-v1.2.1'
     );
-    triggerDownloadBlob(blob, 'Appleseum-iOS27-v1.2.1.zip');
-    notify(`Архив Appleseum-iOS27-v1.2.1.zip (${ALL_SWIFT_PROJECT_FILES.length} файлов) готов`);
+    triggerDownloadBlob(blob, 'Appleseum-iOS-v1.2.1.zip');
+    notify(`Архив Appleseum-iOS-v1.2.1.zip (${ALL_SWIFT_PROJECT_FILES.length} файлов) готов`);
   };
 
   const handleOpenFile = (path: string) => {
@@ -66,38 +55,18 @@ export default function App() {
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
-  const handleSendToManifest = (payload: {
-    title: string;
-    bundleId: string;
-    version: string;
-    ipaUrl: string;
-  }) => {
-    const manifestUrl = payload.ipaUrl.replace('/ipa/', '/manifest/').replace(/\.ipa$/, '.plist');
-    setManifestForm((prev) => ({
-      ...prev,
-      title: payload.title,
-      bundleId: payload.bundleId,
-      version: payload.version,
-      ipaUrl: payload.ipaUrl,
-      manifestUrl,
-    }));
-  };
-
   return (
     <div className="min-h-screen flex flex-col bg-[#F8FAFC] text-[#0F172A]">
-      {/* Strict 3-zone top navigation bar */}
       <header className="sticky top-0 z-30 bg-white/95 backdrop-blur-sm border-b border-[#E2E8F0]">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 h-16 flex items-center justify-between gap-6">
-          {/* Zone 1: Single-line brand wordmark */}
           <button
             type="button"
             onClick={() => setActiveTab('overview')}
             className="text-lg font-bold tracking-tight text-[#0F172A] whitespace-nowrap shrink-0 cursor-pointer"
           >
-            Appleseum iOS 27
+            Appleseum iOS
           </button>
 
-          {/* Zone 2: 4 clean single-line text nav links */}
           <nav className="hidden md:flex items-center gap-7 text-sm font-medium">
             {NAV_ITEMS.map((item) => {
               const active = activeTab === item.id;
@@ -118,7 +87,6 @@ export default function App() {
             })}
           </nav>
 
-          {/* Zone 3: 1 primary action */}
           <button
             type="button"
             onClick={handleDownloadZip}
@@ -129,7 +97,6 @@ export default function App() {
           </button>
         </div>
 
-        {/* Mobile navigation row */}
         <nav className="md:hidden border-t border-[#E2E8F0] px-4 flex items-center gap-5 overflow-x-auto text-xs font-medium">
           {NAV_ITEMS.map((item) => {
             const active = activeTab === item.id;
@@ -151,7 +118,6 @@ export default function App() {
         </nav>
       </header>
 
-      {/* Main workspace viewport */}
       <main className="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-8 sm:py-10">
         {activeTab === 'overview' && (
           <OverviewSection
@@ -160,7 +126,6 @@ export default function App() {
             onDownloadZip={handleDownloadZip}
             onOpenFile={handleOpenFile}
             onOpenSimulator={() => setActiveTab('simulator')}
-            onOpenManifest={() => setActiveTab('manifest')}
           />
         )}
 
@@ -173,27 +138,13 @@ export default function App() {
           />
         )}
 
-        {activeTab === 'simulator' && (
-          <IOSSimulator
-            onSendToManifest={handleSendToManifest}
-            onNotify={notify}
-          />
-        )}
-
-        {activeTab === 'manifest' && (
-          <ManifestWorkbench
-            form={manifestForm}
-            onChange={setManifestForm}
-            onNotify={notify}
-          />
-        )}
+        {activeTab === 'simulator' && <IOSSimulator onNotify={notify} />}
       </main>
 
-      {/* Quiet minimal footer */}
       <footer className="border-t border-[#E2E8F0] bg-white">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-5 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs text-[#64748B]">
           <span>
-            Порт на базе оригинального проекта hyperion-cs/appleseum (v1.2.1) для Swift 6 и iOS 27
+            Appleseum iOS — вход в Apple Account, экспорт из App Store и импорт .ipa (ZIPFoundation)
           </span>
           <a
             href="https://github.com/hyperion-cs/appleseum/releases/tag/appleseum-v1.2.1"
@@ -201,12 +152,11 @@ export default function App() {
             rel="noreferrer"
             className="text-[#0066CC] hover:underline whitespace-nowrap"
           >
-            Релиз appleseum-v1.2.1 на GitHub
+            Оригинальный проект hyperion-cs/appleseum
           </a>
         </div>
       </footer>
 
-      {/* Toast feedback */}
       {toast && (
         <div
           role="status"

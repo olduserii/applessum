@@ -1,45 +1,34 @@
-# Appleseum для iOS 27 (порт v1.2.1)
+# Appleseum IPA (iOS) — порт авторизации и работы с IPA
 
-Нативный порт утилиты [hyperion-cs/appleseum](https://github.com/hyperion-cs/appleseum/releases/tag/appleseum-v1.2.1) на **Swift 6** и **SwiftUI (iOS 27)** с сохранением основного принципа работы и дополнительным модулем **экспорта .ipa из вашего Apple Account**.
+Нативное приложение на **Swift 6 / SwiftUI** без локального сервера и без `itms-services://`: только рабочий вход в Apple Account (как в `hyperion-cs/appleseum` / `ipatool`), поиск и экспорт `.ipa` из App Store, каталог `appleseum-store` и полноценный импорт/очистка `.ipa` файлов через **ZIPFoundation**.
 
-## Что сохранено из appleseum v1.2.1
+## Что исправлено во входе в Apple Account
 
-- Установка приложений на iPhone и iPad **без кабеля, джейлбрейка и периодического переподписания**.
-- Штатный механизм Apple OTA: локальный сервер отдаёт `manifest.plist` и `.ipa`, после чего iOS запускает `itms-services://?action=download-manifest&url=...`.
-- Три режима работы:
-  1. **Локальный (1 устройство)** — встроенный `NWListener` работает прямо в приложении, эмулятор iSH больше не нужен.
-  2. **Локальная сеть (2 устройства)** — раздача веб-интерфейса и манифестов по Wi-Fi для второго iPhone/iPad.
-  3. **Публичный сервер** — поддержка обратного прокси с HTTPS и параметром `urlPrefix` (аналог `--public` и `--url-prefix`).
-- Совместимость с каталогом `hyperion-cs/appleseum-store`.
-- Функция релиза **v1.2.1**: переименование записей в списке загрузок прямо из строки.
+Ранее `auth.itunes.apple.com/auth/v1/native/fast` без завершающего `/` и без обработки HTTP 302 редиректов возвращал не-plist ответ, из-за чего `PropertyListSerialization` выдавал ошибку `The data couldn't be read because it isn't in the correct format.`.
 
-## Новая возможность: Экспорт IPA из аккаунта
+Теперь реализован полный протокол:
+- Разрешение актуального `authenticateAccount` URL из `https://init.itunes.apple.com/bag.xml?guid=<GUID>` (с каскадным fallback на `auth/v1/native/fast/` и `MZFinance.woa/wa/authenticate`).
+- Ручная обработка HTTP `301 / 302 / 307 / 308` без сброса `POST` в `GET` и с отслеживанием `pod` хоста (`pXX-buy.itunes.apple.com`).
+- Сохранение эмулированного macOS `guid`, `storeFront` (`x-set-apple-store-front`) и сессионных cookies в Keychain.
+- Корректная обработка 2FA (`MZFinance.BadLogin.Configurator_message`, коды `5002 / 2034 / 2042`, повтор с `attempt = 2` и 6-значным кодом).
+- Подробная диагностика HTTP-ответа вместо нечитаемой ошибки парсера.
+- Опциональный URL собственного Anisette v3 сервера (на случай, если Apple требует заголовки `X-Apple-I-MD*`).
 
-Во вкладке **Экспорт IPA** вы можете:
-- Авторизоваться в своём Apple Account (сессия и `dsid` сохраняются исключительно в аппаратном Keychain iOS).
-- Просматривать историю покупок и выбирать нужное приложение или версию.
-- Экспортировать готовый `.ipa` в «Файлы» / iCloud Drive / AirDrop в одном из двух режимов:
-  - **Портативный IPA** — очистка личного `iTunesMetadata.plist` и метаданных покупателя.
-  - **Личная копия** — сохранение исходной привязки аккаунта для повторной установки.
+## Реальный импорт, очистка и экспорт .ipa (ZIPFoundation)
 
-## Сборка в Xcode (macOS)
+- Чтение настоящего `Payload/<App>.app/Info.plist` (название, `Bundle ID`, версия, минимальная iOS, `CFBundleExecutable`).
+- Проверка наличия `iTunesMetadata.plist`, `META-INF/com.apple.ZipMetadata.plist` и `SC_Info/*.sinf`.
+- **Портативный IPA**: реальное удаление `iTunesMetadata.plist` и `META-INF/com.apple.ZipMetadata.plist` из архива через `ZIPFoundation`.
+- **Личная копия**: инъекция `sinfs` (`replicateSinf` по `SC_Info/Manifest.plist`) и сохранение метаданных без парольного токена.
+- Вычисление SHA-256, переименование записей (v1.2.1), экспорт через `ShareLink` и сохранение в «Файлы».
 
-1. Установите [XcodeGen](https://github.com/yonaskolb/XcodeGen), если ещё не установлен:
-   ```bash
-   brew install xcodegen
-   ```
-2. Распакуйте архив и сгенерируйте проект:
-   ```bash
-   cd Appleseum-iOS27-v1.2.1
-   xcodegen generate
-   open Appleseum.xcodeproj
-   ```
-3. Выберите свою команду разработчика в разделе **Signing & Capabilities** и соберите под iPhone/iPad с iOS 27.
+## Сборка
 
-## Важно про безопасность и HTTPS
+```bash
+brew install xcodegen
+cd ios
+xcodegen generate
+open Appleseum.xcodeproj
+```
 
-- Используйте только собственные исходники или официальный репозиторий `hyperion-cs/appleseum`. Никогда не вводите пароль Apple ID на сторонних сайтах.
-- Для работы `itms-services://` демон `itunesstored` требует доверенный TLS-сертификат:
-  - В локальном режиме укажите локальный HTTPS-профиль/CA (включается в «Настройки → Основные → VPN и управление устройством → Доверие сертификатам»).
-  - Либо используйте публичный HTTPS reverse-proxy и поле **URL Prefix**.
-- В модуле `AppleStoreClient.swift` реализован клиент с поддержкой 2FA и Keychain. При необходимости подключения собственного Anisette/SRP-провайдера задайте его адрес в настройках клиента внутри приложения.
+Или просто отправьте изменения в GitHub — workflow `.github/workflows/build-ipa.yml` сам скачает `ZIPFoundation`, сгенерирует проект и соберёт `.ipa`.

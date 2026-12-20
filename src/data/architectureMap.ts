@@ -1,8 +1,8 @@
 export interface PortMappingRow {
   component: string;
-  goOriginal: string;
+  originalLogic: string;
   swiftNative: string;
-  principleStatus: string;
+  statusLabel: string;
   targetFile: string;
 }
 
@@ -21,98 +21,98 @@ export interface CorePrinciple {
 export const CORE_PRINCIPLES: CorePrinciple[] = [
   {
     index: '01',
-    title: 'Установка без кабеля, джейлбрейка и переподписания',
+    title: 'Исправлен вход в Apple Account (bag.xml + POST-редиректы)',
     description:
-      'Сохраняется базовый механизм appleseum: приложение раздаёт локальный manifest.plist и .ipa, а iOS ставит пакет штатным вызовом itms-services:// через Safari или системный обработчик.',
+      'Вместо прямого запроса без завершающего / и без обработки редиректов клиент резолвит authenticateAccount из init.itunes.apple.com/bag.xml, сам переотправляет POST при 301/302/307/308, хранит macOS GUID, cookies и pod-хост в Keychain.',
   },
   {
     index: '02',
-    title: 'Три режима работы — теперь без iSH на одном устройстве',
+    title: 'Реальная 2FA и прозрачная диагностика вместо Cocoa-ошибки',
     description:
-      'Локальный режим (1 устройство) больше не требует эмулятора iSH: встроенный сервер NWListener запускается прямо внутри приложения. Режим локальной сети (2 устройства) и публичный режим с --url-prefix полностью сохранены.',
+      'Перед вызовом PropertyListSerialization проверяется HTTP-статус, пустое тело (204) и тип ответа. Коды 5002 / 2042 и MZFinance.BadLogin.Configurator_message корректно включают поле 6-значного кода 2FA.',
   },
   {
     index: '03',
-    title: 'Портативные пакеты и чистый экспорт из вашего аккаунта',
+    title: 'Настоящий импорт и очистка .ipa через ZIPFoundation',
     description:
-      'Новый модуль экспорта позволяет скачать нужное приложение из истории покупок вашего Apple Account и сохранить готовый .ipa в «Файлы» — либо с сохранением привязки, либо очищенным от iTunesMetadata.plist.',
+      'Импорт открывает настоящий ZIP-архив, читает Payload/*.app/Info.plist (название, Bundle ID, версию, MinimumOSVersion), проверяет SC_Info/*.sinf и по-настоящему удаляет iTunesMetadata.plist и ZipMetadata.plist.',
   },
   {
     index: '04',
-    title: 'Безопасность и паритет с v1.2.1',
+    title: 'Без локального сервера и itms-services://',
     description:
-      'Токены сессии хранятся только в аппаратном Keychain iOS и не уходят на сторонние серверы. Сохранена функция v1.2.1: прямое переименование записей в списке загрузок.',
+      'Локальный HTTP/OTA сервер, вкладка «Сервер» и itms-services:// полностью удалены. Оставлены только 3 сфокусированные вкладки: Поиск (App Store + каталог), Аккаунт и Файлы IPA с экспортом через ShareLink.',
   },
 ];
 
 export const PORT_MAPPING: PortMappingRow[] = [
   {
-    component: 'HTTP / OTA сервер',
-    goOriginal: 'net/http (Go бинарник / iSH)',
-    swiftNative: 'Network.framework (NWListener, HTTP/1.1 + TLS)',
-    principleStatus: 'Без изменений + без iSH',
-    targetFile: 'Appleseum/Core/LocalOTAServer.swift',
-  },
-  {
-    component: 'Генерация OTA манифеста',
-    goOriginal: 'Go XML template + itms-services://',
-    swiftNative: 'PropertyListEncoder + ManifestBuilder',
-    principleStatus: '100% совместим',
-    targetFile: 'Appleseum/Core/ManifestBuilder.swift',
-  },
-  {
-    component: 'Каталог Appleseum Store',
-    goOriginal: 'HTTP клиент к hyperion-cs/appleseum-store',
-    swiftNative: 'URLSession + ETag кэш (StoreCatalogService)',
-    principleStatus: '100% совместим',
-    targetFile: 'Appleseum/Core/StoreCatalogService.swift',
-  },
-  {
-    component: 'Обработка .ipa пакетов',
-    goOriginal: 'archive/zip + чистка iTunesMetadata.plist',
-    swiftNative: 'IPAPackageManager + чистка/экспорт SINF',
-    principleStatus: 'Расширено экспортом',
-    targetFile: 'Appleseum/Core/IPAPackageManager.swift',
-  },
-  {
-    component: 'Загрузка из Apple Account',
-    goOriginal: 'Store API клиент (сессия пользователя)',
-    swiftNative: 'AppleStoreClient + 2FA + KeychainVault',
-    principleStatus: 'Добавлен экспорт .ipa',
+    component: 'Авторизация Apple Account',
+    originalLogic: 'bag.xml + auth/v1/native/fast/ + MZFinance + 2FA',
+    swiftNative: 'AppleStoreClient + NoRedirectDelegate + KeychainVault',
+    statusLabel: 'Исправлено',
     targetFile: 'Appleseum/Core/AppleStoreClient.swift',
   },
   {
-    component: 'Интерфейс и загрузки v1.2.1',
-    goOriginal: 'Встроенный Web UI (Safari) + переименование',
-    swiftNative: 'SwiftUI (iOS 27) + ShareLink / fileExporter',
-    principleStatus: 'Паритет v1.2.1',
+    component: 'Сессия, cookies и macOS GUID',
+    originalLogic: 'Локальный cookie jar + постоянный device GUID',
+    swiftNative: 'HTTPCookieStorage + SerializedCookie в Keychain',
+    statusLabel: 'Портировано',
+    targetFile: 'Appleseum/Core/KeychainVault.swift',
+  },
+  {
+    component: 'Поиск, лицензия и загрузка',
+    originalLogic: 'iTunes Search + buyProduct + volumeStoreDownloadProduct',
+    swiftNative: 'Поиск по регионам, бесплатная покупка и CDN + sinfs',
+    statusLabel: 'Портировано',
+    targetFile: 'Appleseum/Views/CatalogView.swift',
+  },
+  {
+    component: 'Импорт и очистка .ipa',
+    originalLogic: 'ZIP чтение Info.plist + удаление iTunesMetadata + replicateSinf',
+    swiftNative: 'IPAPackageManager + ZIPFoundation (SPM 0.9.19)',
+    statusLabel: 'Реальный ZIP',
+    targetFile: 'Appleseum/Core/IPAPackageManager.swift',
+  },
+  {
+    component: 'Каталог Appleseum Store',
+    originalLogic: 'Загрузка catalog.json с кэшированием',
+    swiftNative: 'StoreCatalogService + ETag кэш',
+    statusLabel: 'Портировано',
+    targetFile: 'Appleseum/Core/StoreCatalogService.swift',
+  },
+  {
+    component: 'Библиотека IPA и v1.2.1',
+    originalLogic: 'Импорт, SHA-256, переименование, экспорт файла',
+    swiftNative: 'DownloadsView + fileImporter + ShareLink + карандаш',
+    statusLabel: 'Без OTA-сервера',
     targetFile: 'Appleseum/Views/DownloadsView.swift',
   },
 ];
 
 export const ENGINEERING_NOTES: EngineeringNote[] = [
   {
-    title: 'Требование HTTPS для itms-services:// в iOS',
-    summary: 'Системный демон itunesstored требует доверенный TLS-сертификат при установке по ссылке.',
+    title: 'Почему на скриншоте была ошибка «isn’t in the correct format»',
+    summary: 'Старый клиент отправлял POST на /auth/v1/native/fast без завершающего «/» и без обработки HTTP 302.',
     detail:
-      'В локальном режиме (1 устройство) используйте локальный CA-профиль, установленный в «Настройки → Основные → VPN и управление устройством», либо публичный reverse-proxy с Let’s Encrypt и параметром URL Prefix — точно так же, как в оригинальном appleseum v1.2.1.',
+      'URLSession при 302 сбрасывает POST в GET и теряет XML-тело. Apple возвращает HTML, JSON или пустой 204-ответ, который PropertyListSerialization не может прочитать. Теперь перед парсингом проверяется HTTP-код и тело ответа, а редиректы обрабатываются вручную с сохранением POST-запроса.',
   },
   {
-    title: 'Фоновая работа локального сервера во время установки',
-    summary: 'Когда Safari и SpringBoard забирают .ipa с localhost, приложение переходит в фон.',
+    title: 'Опциональный Anisette v3 в настройках входа',
+    summary: 'Если Apple отвечает пустым HTTP 204 или требует X-Apple-I-MD заголовки.',
     detail:
-      'В AppleseumApp.swift реализован UIBackgroundTaskIdentifier и удержание локального сокета активным до полного завершения ответа GET /ipa/:id.ipa.',
+      'В разделе «Anisette и диагностика» на экране входа можно указать адрес собственного Anisette v3 сервера — клиент сам загрузит заголовки X-Apple-I-MD* и приложит их к запросам входа, покупки и загрузки. Лог ответов отображается прямо там же.',
   },
   {
-    title: 'Аутентификация Apple Account (GSA / Anisette)',
-    summary: 'Для прямой загрузки .ipa из личной истории покупок iOS не даёт приватные системные токены сторонним приложениям.',
+    title: 'Настоящая работа с ZIP/IPA (replicateSinf и очистка)',
+    summary: 'Подключён пакет ZIPFoundation 0.9.19 через Swift Package Manager в ios/project.yml.',
     detail:
-      'AppleStoreClient.swift реализует чистую архитектуру клиента: учётные данные хранятся только в KeychainVault, поддерживается ввод 6-значного кода 2FA, а при необходимости можно подключить собственный доверенный Anisette/SRP-провайдер без передачи пароля третьим лицам.',
+      'При скачивании с аккаунта в режиме «Личная копия» клиент записывает sinfs в Payload/*.app/SC_Info/ по Manifest.plist (как replicateSinf). В режиме «Портативный IPA» (и по кнопке «Очистить метаданные») реально удаляются iTunesMetadata.plist и META-INF/com.apple.ZipMetadata.plist.',
   },
   {
-    title: 'Сборка исходников на macOS / iOS 27',
-    summary: 'В этом веб-окружении нет Xcode SDK для компиляции подписанного бинарника.',
+    title: 'Контраст полей ввода в тёмной теме iOS',
+    summary: 'На скриншоте плейсхолдер «Пароль» был почти не виден в Dark Mode.',
     detail:
-      'Вы можете скачать полный XcodeGen-проект (.zip) со всеми Swift 6 файлами, Info.plist, Entitlements и README, затем на Mac выполнить xcodegen generate и открыть Appleseum.xcodeproj в Xcode.',
+      'В новом AccountExportView над каждым полем добавлены явные подписи, контрастный плейсхолдер, кнопка показа пароля (иконка глаза) и отдельная карточка ошибки с моноширинным текстом и выделением.',
   },
 ];

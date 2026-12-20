@@ -1,87 +1,140 @@
 import SwiftUI
+import UniformTypeIdentifiers
 
 struct DownloadsView: View {
     @Bindable var controller: AppController
-    @State private var renamingEntry: DownloadEntry?
+    @State private var showFileImporter = false
+    @State private var importPolicy: IPAExportPolicy = .portableClean
+    @State private var renamingRecord: IPAArchiveRecord?
     @State private var renameDraft = ""
 
     var body: some View {
         NavigationStack {
             List {
-                if controller.downloads.isEmpty {
+                Section {
+                    Picker("При импорте", selection: $importPolicy) {
+                        ForEach(IPAExportPolicy.allCases) { policy in
+                            Text(policy.title).tag(policy)
+                        }
+                    }
+                    .pickerStyle(.segmented)
+
+                    Button {
+                        showFileImporter = true
+                    } label: {
+                        Label("Импортировать .ipa из «Файлов»", systemImage: "folder.badge.plus")
+                            .fontWeight(.medium)
+                    }
+                } footer: {
+                    Text(importPolicy.detail)
+                }
+
+                if controller.archives.isEmpty {
                     ContentUnavailableView(
-                        "Загрузок пока нет",
-                        systemImage: "tray",
-                        description: Text("Добавьте приложение из каталога или экспортируйте .ipa из вашего Apple Account.")
+                        "Файлов IPA пока нет",
+                        systemImage: "archivebox",
+                        description: Text("Импортируйте локальный .ipa или скачайте приложение во вкладке «Поиск».")
                     )
                 } else {
-                    ForEach(controller.downloads) { entry in
-                        VStack(alignment: .leading, spacing: 8) {
-                            HStack(alignment: .top) {
-                                VStack(alignment: .leading, spacing: 2) {
-                                    Text(entry.displayName)
-                                        .font(.headline)
-                                    Text("\(entry.sourceLabel) · v\(entry.version) · \(entry.formattedSize)")
-                                        .font(.caption)
-                                        .foregroundStyle(.secondary)
-                                }
-                                Spacer()
-                                // Переименование записи (функция appleseum v1.2.1)
-                                Button {
-                                    renameDraft = entry.displayName
-                                    renamingEntry = entry
-                                } label: {
-                                    Image(systemName: "pencil")
-                                }
-                                .buttonStyle(.borderless)
-                                .accessibilityLabel("Переименовать запись")
-                            }
-
-                            if entry.state == .downloading || entry.state == .cleaning {
-                                ProgressView(value: entry.progress)
-                            } else if entry.state == .ready {
-                                HStack(spacing: 10) {
-                                    Button("Установить OTA") {
-                                        controller.installOverOTA(entry: entry)
+                    Section("Библиотека IPA") {
+                        ForEach(controller.archives) { record in
+                            VStack(alignment: .leading, spacing: 8) {
+                                HStack(alignment: .top) {
+                                    VStack(alignment: .leading, spacing: 3) {
+                                        Text(record.displayName)
+                                            .font(.headline)
+                                        Text("\(record.bundleIdentifier) · v\(record.version)")
+                                            .font(.caption.monospaced())
+                                            .foregroundStyle(.secondary)
+                                        Text("\(record.sourceLabel) · iOS \(record.minimumOSVersion)+ · \(record.formattedSize)")
+                                            .font(.caption)
+                                            .foregroundStyle(.secondary)
                                     }
-                                    .buttonStyle(.borderedProminent)
-                                    .controlSize(.small)
+                                    Spacer()
+                                    // Переименование записи (функция appleseum v1.2.1)
+                                    Button {
+                                        renameDraft = record.displayName
+                                        renamingRecord = record
+                                    } label: {
+                                        Image(systemName: "pencil")
+                                    }
+                                    .buttonStyle(.borderless)
+                                    .accessibilityLabel("Переименовать запись")
+                                }
 
-                                    if let fileURL = entry.localIPAURL {
-                                        ShareLink(item: fileURL) {
-                                            Label("Экспорт .ipa", systemImage: "square.and.arrow.up")
+                                if record.state == .downloading || record.state == .processing {
+                                    ProgressView(value: record.progress) {
+                                        Text(record.state == .downloading ? "Загрузка…" : "Обработка архива ZIP…")
+                                            .font(.caption2)
+                                            .foregroundStyle(.secondary)
+                                    }
+                                } else if record.state == .ready {
+                                    Text(
+                                        "iTunesMetadata: \(record.containsPersonalMetadata ? "есть" : "очищено") · SC_Info/sinf: \(record.containsSinf ? "есть" : "нет")"
+                                    )
+                                    .font(.caption2)
+                                    .foregroundStyle(.secondary)
+
+                                    if let sha = record.sha256Hex {
+                                        Text("SHA-256: \(sha.prefix(16))…")
+                                            .font(.caption2.monospaced())
+                                            .foregroundStyle(.secondary)
+                                    }
+
+                                    HStack(spacing: 8) {
+                                        if let fileURL = record.localIPAURL {
+                                            ShareLink(item: fileURL) {
+                                                Label("Экспорт .ipa", systemImage: "square.and.arrow.up")
+                                            }
+                                            .buttonStyle(.borderedProminent)
+                                            .controlSize(.small)
                                         }
-                                        .buttonStyle(.bordered)
-                                        .controlSize(.small)
+
+                                        if record.containsPersonalMetadata {
+                                            Button("Очистить метаданные") {
+                                                Task { await controller.stripMetadata(for: record.id) }
+                                            }
+                                            .buttonStyle(.bordered)
+                                            .controlSize(.small)
+                                        }
                                     }
+                                } else if record.state == .failed, let err = record.errorMessage {
+                                    Text(err)
+                                        .font(.caption)
+                                        .foregroundStyle(.red)
                                 }
-                            } else if entry.state == .failed, let err = entry.errorMessage {
-                                Text(err)
-                                    .font(.caption)
-                                    .foregroundStyle(.red)
                             }
+                            .padding(.vertical, 4)
                         }
-                        .padding(.vertical, 4)
-                    }
-                    .onDelete { offsets in
-                        for idx in offsets {
-                            controller.deleteDownload(id: controller.downloads[idx].id)
+                        .onDelete { offsets in
+                            for idx in offsets {
+                                controller.deleteArchive(id: controller.archives[idx].id)
+                            }
                         }
                     }
                 }
             }
-            .navigationTitle("Загрузки")
+            .navigationTitle("Файлы IPA")
+            .fileImporter(
+                isPresented: $showFileImporter,
+                allowedContentTypes: [UTType(filenameExtension: "ipa") ?? .archive, .zip],
+                allowsMultipleSelection: false
+            ) { result in
+                if case .success(let urls) = result, let first = urls.first {
+                    Task { await controller.importLocalIPA(from: first, policy: importPolicy) }
+                }
+            }
             .alert("Переименовать пакет", isPresented: Binding(
-                get: { renamingEntry != nil },
-                set: { if !$0 { renamingEntry = nil } }
+                get: { renamingRecord != nil },
+                set: { if !$0 { renamingRecord = nil } }
             )) {
                 TextField("Новое название", text: $renameDraft)
-                Button("Отмена", role: .cancel) { renamingEntry = nil }
+                Button("Отмена", role: .cancel) { renamingRecord = nil }
                 Button("Сохранить") {
-                    if let target = renamingEntry {
-                        controller.renameDownload(id: target.id, newName: renameDraft)
+                    if let target = renamingRecord {
+                        controller.renameArchive(id: target.id, newName: renameDraft)
                     }
-                    renamingEntry = nil
+                    renamingRecord = nil
                 }
             }
         }

@@ -1,29 +1,5 @@
 import Foundation
 
-enum ServerMode: String, CaseIterable, Identifiable, Codable, Sendable {
-    case localSingleDevice = "local"
-    case lanTwoDevices = "lan"
-    case publicReverseProxy = "public"
-
-    var id: String { rawValue }
-
-    var title: String {
-        switch self {
-        case .localSingleDevice: return "Локальный (1 устройство)"
-        case .lanTwoDevices: return "Локальная сеть (2 устройства)"
-        case .publicReverseProxy: return "Публичный сервер"
-        }
-    }
-
-    var subtitle: String {
-        switch self {
-        case .localSingleDevice: return "Loopback внутри приложения без iSH"
-        case .lanTwoDevices: return "Раздача по Wi-Fi для другого iPhone/iPad"
-        case .publicReverseProxy: return "HTTPS reverse-proxy с параметром URL Prefix"
-        }
-    }
-}
-
 enum IPAExportPolicy: String, CaseIterable, Identifiable, Codable, Sendable {
     case portableClean = "portable"
     case preserveAccountBinding = "personal"
@@ -40,62 +16,98 @@ enum IPAExportPolicy: String, CaseIterable, Identifiable, Codable, Sendable {
     var detail: String {
         switch self {
         case .portableClean:
-            return "Удаляет iTunesMetadata.plist и личные данные покупателя."
+            return "Удаляет iTunesMetadata.plist и ZipMetadata.plist из архива."
         case .preserveAccountBinding:
-            return "Сохраняет метаданные аккаунта для повторной установки."
+            return "Сохраняет метаданные и внедряет SC_Info/*.sinf для вашего аккаунта."
         }
     }
 }
 
-struct ServerConfiguration: Codable, Equatable, Sendable {
-    var mode: ServerMode = .localSingleDevice
-    var port: UInt16 = 8443
-    var useTLS: Bool = true
-    var publicBaseURL: String = ""
-    var urlPrefix: String = ""
+struct StorefrontOption: Identifiable, Hashable, Sendable {
+    let code: String
+    let name: String
+    let storefrontHeader: String
+    var id: String { code }
 
-    /// Аналог логики --url-prefix и --public из hyperion-cs/appleseum v1.2.1
-    var normalizedPrefix: String {
-        let trimmed = urlPrefix.trimmingCharacters(in: CharacterSet(charactersIn: "/ "))
-        return trimmed.isEmpty ? "" : "/\(trimmed)"
+    static let presets: [StorefrontOption] = [
+        .init(code: "RU", name: "Россия (RU)", storefrontHeader: "143469-16,29"),
+        .init(code: "US", name: "США (US)", storefrontHeader: "143441-1,29"),
+        .init(code: "KZ", name: "Казахстан (KZ)", storefrontHeader: "143517-16,29"),
+        .init(code: "TR", name: "Турция (TR)", storefrontHeader: "143480-19,29"),
+        .init(code: "GB", name: "Великобритания (GB)", storefrontHeader: "143444-2,29"),
+        .init(code: "DE", name: "Германия (DE)", storefrontHeader: "143443-4,29"),
+        .init(code: "NL", name: "Нидерланды (NL)", storefrontHeader: "143452-9,29"),
+        .init(code: "JP", name: "Япония (JP)", storefrontHeader: "143462-9,29"),
+    ]
+}
+
+struct SerializedCookie: Codable, Sendable {
+    let name: String
+    let value: String
+    let domain: String
+    let path: String
+    let expiresDate: Date?
+    let isSecure: Bool
+
+    init?(cookie: HTTPCookie) {
+        self.name = cookie.name
+        self.value = cookie.value
+        self.domain = cookie.domain
+        self.path = cookie.path
+        self.expiresDate = cookie.expiresDate
+        self.isSecure = cookie.isSecure
     }
 
-    func resolvedBaseURL(lanIP: String?) -> URL? {
-        switch mode {
-        case .localSingleDevice:
-            let scheme = useTLS ? "https" : "http"
-            return URL(string: "\(scheme)://127.0.0.1:\(port)\(normalizedPrefix)")
-        case .lanTwoDevices:
-            let host = lanIP ?? "127.0.0.1"
-            let scheme = useTLS ? "https" : "http"
-            return URL(string: "\(scheme)://\(host):\(port)\(normalizedPrefix)")
-        case .publicReverseProxy:
-            let cleaned = publicBaseURL.trimmingCharacters(in: CharacterSet(charactersIn: "/ "))
-            guard !cleaned.isEmpty else { return nil }
-            return URL(string: "\(cleaned)\(normalizedPrefix)")
+    func toHTTPCookie() -> HTTPCookie? {
+        var props: [HTTPCookiePropertyKey: Any] = [
+            .name: name,
+            .value: value,
+            .domain: domain,
+            .path: path,
+            .secure: isSecure ? "TRUE" : "FALSE",
+        ]
+        if let expiresDate {
+            props[.expires] = expiresDate
         }
+        return HTTPCookie(properties: props)
     }
 }
 
-enum DownloadState: String, Codable, Sendable {
-    case queued
+struct AppleAccountSession: Codable, Sendable {
+    let appleIDEmail: String
+    let accountName: String
+    let dsid: String
+    let storefront: String
+    let passwordToken: String
+    let podHost: String
+    let authEndpointUsed: String
+    let guid: String
+    let cookies: [SerializedCookie]
+    let createdAt: Date
+}
+
+enum PackageState: String, Codable, Sendable {
     case downloading
-    case cleaning
+    case processing
     case ready
     case failed
 }
 
-struct DownloadEntry: Identifiable, Codable, Equatable, Sendable {
+struct IPAArchiveRecord: Identifiable, Codable, Equatable, Sendable {
     let id: UUID
-    /// Поддержка переименования записи (нововведение appleseum v1.2.1)
+    /// Функция appleseum v1.2.1: редактируемое название записи
     var displayName: String
-    let bundleIdentifier: String
-    let version: String
+    var bundleIdentifier: String
+    var version: String
+    var minimumOSVersion: String
+    var executableName: String
     let sourceLabel: String
-    let exportPolicy: IPAExportPolicy
-    var state: DownloadState
+    var exportPolicy: IPAExportPolicy
+    var state: PackageState
     var progress: Double
     var fileSizeBytes: Int64
+    var containsPersonalMetadata: Bool
+    var containsSinf: Bool
     var localIPAURL: URL?
     var sha256Hex: String?
     var errorMessage: String?
@@ -104,6 +116,26 @@ struct DownloadEntry: Identifiable, Codable, Equatable, Sendable {
     var formattedSize: String {
         guard fileSizeBytes > 0 else { return "—" }
         return ByteCountFormatter.string(fromByteCount: fileSizeBytes, countStyle: .file)
+    }
+}
+
+struct StoreSearchItem: Identifiable, Codable, Hashable, Sendable {
+    let trackId: Int64
+    let trackName: String
+    let bundleId: String
+    let sellerName: String
+    let version: String
+    let price: Double
+    let formattedPrice: String?
+    let fileSizeBytes: String?
+    let minimumOsVersion: String?
+    let artworkUrl100: String?
+
+    var id: Int64 { trackId }
+
+    var sizeDisplay: String {
+        guard let str = fileSizeBytes, let bytes = Int64(str), bytes > 0 else { return "—" }
+        return ByteCountFormatter.string(fromByteCount: bytes, countStyle: .file)
     }
 }
 
@@ -120,32 +152,14 @@ struct CatalogAppItem: Identifiable, Codable, Hashable, Sendable {
     let isPortableClean: Bool
 }
 
-struct AccountPurchaseItem: Identifiable, Codable, Hashable, Sendable {
-    let id: String
-    let adamId: Int64
-    let title: String
-    let seller: String
-    let bundleIdentifier: String
-    let version: String
-    let externalVersionIds: [String]
-    let purchasedAt: Date
-    let estimatedSizeBytes: Int64
-    let isDelisted: Bool
-}
-
-struct AppleAccountSession: Codable, Sendable {
-    let appleIDEmail: String
-    let dsid: String
-    let storefront: String
-    let passwordToken: String
-    let createdAt: Date
-}
-
-struct OTAAccessLogEntry: Identifiable, Sendable {
+struct AuthDiagnosticEntry: Identifiable, Sendable {
     let id = UUID()
     let timestamp: Date
-    let method: String
-    let path: String
-    let statusCode: Int
-    let client: String
+    let message: String
+}
+
+struct StoreDownloadPayload: @unchecked Sendable {
+    let downloadURL: URL
+    let metadataPlistData: Data?
+    let sinfs: [(id: Int, data: Data)]
 }

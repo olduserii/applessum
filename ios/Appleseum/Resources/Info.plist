@@ -19,18 +19,7 @@
   <key>CFBundleShortVersionString</key>
   <string>1.2.1</string>
   <key>CFBundleVersion</key>
-  <string>2701</string>
-  <key>LSApplicationQueriesSchemes</key>
-  <array>
-    <string>itms-services</string>
-  </array>
-  <key>NSLocalNetworkUsageDescription</key>
-  <string>Appleseum запускает локальный OTA-сервер для установки приложений без кабеля на этом или соседнем iPhone/iPad.</string>
-  <key>NSAppTransportSecurity</key>
-  <dict>
-    <key>NSAllowsLocalNetworking</key>
-    <true/>
-  </dict>
+  <string>2702</string>
   <key>LSSupportsOpeningDocumentsInPlace</key>
   <true/>
   <key>UIFileSharingEnabled</key>
