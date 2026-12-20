@@ -9,13 +9,13 @@ struct StoreDownloadProgress: Sendable {
 
 final class StoreDownloadManager: NSObject, URLSessionDownloadDelegate, @unchecked Sendable {
     private let lock = NSLock()
-    private var session: URLSession!
+    private var session: URLSession?
     private var activeTasks: [Int: UUID] = [:]
     private var taskById: [UUID: URLSessionDownloadTask] = [:]
     private var destinations: [UUID: URL] = [:]
     private var state: [UUID: (started: Date, lastAt: Date, lastBytes: Int64, speed: Double)] = [:]
-    private var onProgress: (@Sendable (UUID, StoreDownloadProgress) -> Void)?
-    private var onFinish: (@Sendable (UUID, Result<URL, Error>) -> Void)?
+    private let onProgress: @Sendable (UUID, StoreDownloadProgress) -> Void
+    private let onFinish: @Sendable (UUID, Result<URL, Error>) -> Void
 
     init(
         onProgress: @escaping @Sendable (UUID, StoreDownloadProgress) -> Void,
@@ -24,17 +24,40 @@ final class StoreDownloadManager: NSObject, URLSessionDownloadDelegate, @uncheck
         self.onProgress = onProgress
         self.onFinish = onFinish
         super.init()
+    }
+
+    private func ensureSession() -> URLSession {
+        lock.lock()
+        if let existing = session {
+            lock.unlock()
+            return existing
+        }
+        lock.unlock()
 
         let config = URLSessionConfiguration.default
         config.timeoutIntervalForRequest = 30
         config.timeoutIntervalForResource = 600
         config.waitsForConnectivity = true
         config.httpAdditionalHeaders = ["User-Agent": "Appleseum-StoreClient"]
-        self.session = URLSession(configuration: config, delegate: self, delegateQueue: nil)
+        let created = URLSession(configuration: config, delegate: self, delegateQueue: nil)
+
+        lock.lock()
+        let finalSession: URLSession
+        if let existing = session {
+            finalSession = existing
+            lock.unlock()
+            created.invalidateAndCancel()
+        } else {
+            session = created
+            finalSession = created
+            lock.unlock()
+        }
+        return finalSession
     }
 
     func start(id: UUID, url: URL, destination: URL) {
-        let task = session.downloadTask(with: url)
+        let activeSession = ensureSession()
+        let task = activeSession.downloadTask(with: url)
         let now = Date()
         lock.lock()
         activeTasks[task.taskIdentifier] = id
@@ -46,66 +69,64 @@ final class StoreDownloadManager: NSObject, URLSessionDownloadDelegate, @uncheck
     }
 
     func cancel(id: UUID) {
-        lock.lock()
-        let task = taskById[id]
-        lock.unlock()
+        let task: URLSessionDownloadTask? = lock.withLock {
+            taskById[id]
+        }
         task?.cancel()
     }
 
-    func urlSession(
+    nonisolated func urlSession(
         _ session: URLSession,
         downloadTask: URLSessionDownloadTask,
         didWriteData bytesWritten: Int64,
         totalBytesWritten: Int64,
         totalBytesExpectedToWrite: Int64
     ) {
-        lock.lock()
-        guard let id = activeTasks[downloadTask.taskIdentifier],
-              var entry = state[id] else {
-            lock.unlock()
-            return
-        }
-        let now = Date()
-        let dt = now.timeIntervalSince(entry.lastAt)
-        let elapsed = now.timeIntervalSince(entry.started)
-        if dt >= 0.2 {
+        let snap: (UUID, StoreDownloadProgress)? = lock.withLock {
+            guard let id = activeTasks[downloadTask.taskIdentifier],
+                  var entry = state[id] else {
+                return nil
+            }
+            let now = Date()
+            let dt = now.timeIntervalSince(entry.lastAt)
+            let elapsed = now.timeIntervalSince(entry.started)
+            guard dt >= 0.2 else { return nil }
             let instant = Double(max(0, totalBytesWritten - entry.lastBytes)) / dt
             entry.speed = entry.speed <= 0 ? instant : (entry.speed * 0.65 + instant * 0.35)
             entry.lastAt = now
             entry.lastBytes = totalBytesWritten
             state[id] = entry
-            let callback = onProgress
-            let snap = StoreDownloadProgress(
+            let progress = StoreDownloadProgress(
                 received: totalBytesWritten,
                 total: totalBytesExpectedToWrite > 0 ? totalBytesExpectedToWrite : 0,
                 speedBps: entry.speed,
                 elapsedSec: elapsed
             )
-            lock.unlock()
-            callback?(id, snap)
-            return
+            return (id, progress)
         }
-        lock.unlock()
+        if let (id, progress) = snap {
+            onProgress(id, progress)
+        }
     }
 
-    func urlSession(
+    nonisolated func urlSession(
         _ session: URLSession,
         downloadTask: URLSessionDownloadTask,
         didFinishDownloadingTo location: URL
     ) {
-        lock.lock()
-        guard let id = activeTasks[downloadTask.taskIdentifier],
-              let dst = destinations[id] else {
-            lock.unlock()
-            return
+        let context: (UUID, URL)? = lock.withLock {
+            guard let id = activeTasks[downloadTask.taskIdentifier],
+                  let dst = destinations[id] else {
+                return nil
+            }
+            return (id, dst)
         }
-        let callback = onFinish
-        lock.unlock()
+        guard let (id, dst) = context else { return }
 
         if let http = downloadTask.response as? HTTPURLResponse,
            !(200...299).contains(http.statusCode) {
             cleanup(taskId: downloadTask.taskIdentifier, id: id)
-            callback?(id, .failure(EngineCallError(
+            onFinish(id, .failure(EngineCallError(
                 code: "http_error",
                 message: "Сервер вернул HTTP \(http.statusCode) при скачивании IPA."
             )))
@@ -122,32 +143,29 @@ final class StoreDownloadManager: NSObject, URLSessionDownloadDelegate, @uncheck
             }
             try FileManager.default.moveItem(at: location, to: dst)
             cleanup(taskId: downloadTask.taskIdentifier, id: id)
-            callback?(id, .success(dst))
+            onFinish(id, .success(dst))
         } catch {
             cleanup(taskId: downloadTask.taskIdentifier, id: id)
-            callback?(id, .failure(error))
+            onFinish(id, .failure(error))
         }
     }
 
-    func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
+    nonisolated func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
         guard let error else { return }
-        lock.lock()
-        guard let id = activeTasks[task.taskIdentifier] else {
-            lock.unlock()
-            return
+        let id: UUID? = lock.withLock {
+            activeTasks[task.taskIdentifier]
         }
-        let callback = onFinish
-        lock.unlock()
+        guard let id else { return }
         cleanup(taskId: task.taskIdentifier, id: id)
-        callback?(id, .failure(error))
+        onFinish(id, .failure(error))
     }
 
     private func cleanup(taskId: Int, id: UUID) {
-        lock.lock()
-        activeTasks.removeValue(forKey: taskId)
-        taskById.removeValue(forKey: id)
-        destinations.removeValue(forKey: id)
-        state.removeValue(forKey: id)
-        lock.unlock()
+        lock.withLock {
+            activeTasks.removeValue(forKey: taskId)
+            taskById.removeValue(forKey: id)
+            destinations.removeValue(forKey: id)
+            state.removeValue(forKey: id)
+        }
     }
 }

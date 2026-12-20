@@ -19,6 +19,28 @@ import { AppIconMark } from './AppIconMark';
 
 type SimTab = 'purchases' | 'store' | 'account' | 'files';
 type PurchaseFilter = 'all' | 'delisted' | 'active';
+type PackageMode = 'keepAll' | 'cleanMetadata' | 'removeSinfs';
+
+const PACKAGE_MODE_META: Record<PackageMode, { short: string; title: string; note: string; suffix: string }> = {
+  keepAll: {
+    short: 'Личная (с SINF)',
+    title: 'Сохранить SINF и метаданные аккаунта',
+    note: 'Оригинальный iTunesMetadata.plist и SC_Info/*.sinf сохраняются без изменений.',
+    suffix: 'original',
+  },
+  cleanMetadata: {
+    short: 'Без метаданных',
+    title: 'Очистить iTunesMetadata.plist (оставить SINF)',
+    note: 'Удаляет email/DSID владельца и нормализует ZIP, сохраняя FairPlay SINF.',
+    suffix: 'clean-meta',
+  },
+  removeSinfs: {
+    short: 'Без SINF',
+    title: 'Удалить SINF и метаданные (без DRM-привязки)',
+    note: 'Зашифрованный файл (cryptId = 1) не запустится без ключа FairPlay или переподписи.',
+    suffix: 'no-sinf',
+  },
+};
 
 interface DemoPurchase {
   id: number;
@@ -142,7 +164,9 @@ export function IOSSimulator({ onNotify }: IOSSimulatorProps) {
   const [requires2FA, setRequires2FA] = useState(false);
   const [twoFactorCode, setTwoFactorCode] = useState('');
 
-  const [cleanOnImport, setCleanOnImport] = useState(true);
+  const [packageMode, setPackageMode] = useState<PackageMode>('cleanMetadata');
+  const [exporting, setExporting] = useState<SimArchive | null>(null);
+  const [exportMode, setExportMode] = useState<PackageMode>('cleanMetadata');
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editDraft, setEditDraft] = useState('');
 
@@ -257,20 +281,20 @@ export function IOSSimulator({ onNotify }: IOSSimulatorProps) {
         speedMBs: 3.9,
         downloading: true,
         source: app.delisted ? 'Покупки (удалено)' : 'Покупки Apple',
-        metadataPrivacy: 'account',
+        metadataPrivacy: packageMode === 'keepAll' ? 'account' : 'absent',
         portableManifest: 'absent',
-        sinfCount: 1,
+        sinfCount: packageMode === 'removeSinfs' ? 0 : 1,
         cryptId: 1,
         shaShort: Math.random().toString(16).slice(2, 18),
       },
       ...prev,
     ]);
     pushLog(
-      `Appleseum_StartDownloadIPA("${id}", ${app.id}, "${versionId ?? ''}") → streaming`
+      `Appleseum_StartDownloadIPA("${id}", ${app.id}, "${versionId ?? ''}") → mode=${packageMode}`
     );
     setVersionApp(null);
     setTab('files');
-    onNotify(`Загрузка «${app.name}» начата`);
+    onNotify(`Загрузка «${app.name}» (${PACKAGE_MODE_META[packageMode].short})`);
   };
 
   const simulateStoreDownload = (app: DemoStoreApp) => {
@@ -317,20 +341,20 @@ export function IOSSimulator({ onNotify }: IOSSimulatorProps) {
         speedMBs: 0,
         downloading: false,
         source: 'Импорт .ipa',
-        metadataPrivacy: cleanOnImport ? 'absent' : 'account',
+        metadataPrivacy: packageMode === 'keepAll' ? 'account' : 'absent',
         portableManifest: 'absent',
-        sinfCount: 1,
+        sinfCount: packageMode === 'removeSinfs' ? 0 : 1,
         cryptId: 1,
         shaShort: Math.random().toString(16).slice(2, 18),
       },
       ...prev,
     ]);
     pushLog(
-      cleanOnImport
-        ? 'Appleseum_UnbindIPA(CleanMetadata: true, NormalizeZip: true) → absent'
-        : 'Appleseum_InspectIPA(path) → metadataPrivacy=account, cryptId=1'
+      packageMode === 'keepAll'
+        ? 'Appleseum_InspectIPA(path) → metadataPrivacy=account, sinf=1, cryptId=1'
+        : `Appleseum_RepackIPA(cleanMetadata=true, removeSinfs=${packageMode === 'removeSinfs'}, normalizeZip=true)`
     );
-    onNotify('Демо-импорт .ipa выполнен через applekit/ipa');
+    onNotify(`Импорт выполнен (${PACKAGE_MODE_META[packageMode].short})`);
   };
 
   const cleanMetadata = (id: string) => {
@@ -410,6 +434,29 @@ export function IOSSimulator({ onNotify }: IOSSimulatorProps) {
                     >
                       Активные ({DEMO_PURCHASES.filter((a) => !a.delisted).length})
                     </button>
+                  </div>
+
+                  <div className="bg-[#1C1C1E] rounded-2xl p-2.5 border border-white/10 space-y-2">
+                    <div className="text-[10px] font-medium text-[#94A3B8] uppercase tracking-wide px-0.5">
+                      Режим сохранения IPA
+                    </div>
+                    <div className="grid grid-cols-3 gap-1 bg-black/40 p-1 rounded-xl">
+                      {(['keepAll', 'cleanMetadata', 'removeSinfs'] as PackageMode[]).map((m) => (
+                        <button
+                          key={m}
+                          type="button"
+                          onClick={() => setPackageMode(m)}
+                          className={`py-1.5 px-1 text-[10px] font-medium rounded-lg cursor-pointer transition-colors ${
+                            packageMode === m ? 'bg-[#0A84FF] text-white' : 'text-[#94A3B8]'
+                          }`}
+                        >
+                          {PACKAGE_MODE_META[m].short}
+                        </button>
+                      ))}
+                    </div>
+                    <p className="text-[10px] text-[#94A3B8] leading-snug px-0.5">
+                      {PACKAGE_MODE_META[packageMode].note}
+                    </p>
                   </div>
 
                   <div className="relative">
@@ -594,15 +641,23 @@ export function IOSSimulator({ onNotify }: IOSSimulatorProps) {
               {tab === 'files' && (
                 <div className="space-y-3">
                   <div className="bg-[#1C1C1E] rounded-2xl p-3 border border-white/10 space-y-2.5">
-                    <label className="flex items-center justify-between gap-2 text-xs text-white cursor-pointer">
-                      <span>Очищать iTunesMetadata.plist при импорте</span>
-                      <input
-                        type="checkbox"
-                        checked={cleanOnImport}
-                        onChange={(e) => setCleanOnImport(e.target.checked)}
-                        className="accent-[#0A84FF]"
-                      />
-                    </label>
+                    <div className="text-[10px] font-medium text-[#94A3B8] uppercase tracking-wide">
+                      Режим импорта (applekit/ipa)
+                    </div>
+                    <div className="grid grid-cols-3 gap-1 bg-black/40 p-1 rounded-xl">
+                      {(['keepAll', 'cleanMetadata', 'removeSinfs'] as PackageMode[]).map((m) => (
+                        <button
+                          key={m}
+                          type="button"
+                          onClick={() => setPackageMode(m)}
+                          className={`py-1.5 px-1 text-[10px] font-medium rounded-lg cursor-pointer transition-colors ${
+                            packageMode === m ? 'bg-[#0A84FF] text-white' : 'text-[#94A3B8]'
+                          }`}
+                        >
+                          {PACKAGE_MODE_META[m].short}
+                        </button>
+                      ))}
+                    </div>
                     <button
                       type="button"
                       onClick={simulateImport}
@@ -714,7 +769,10 @@ export function IOSSimulator({ onNotify }: IOSSimulatorProps) {
                             <div className="flex items-center gap-2 pt-0.5">
                               <button
                                 type="button"
-                                onClick={() => onNotify(`ShareLink: ${a.displayName}.ipa`)}
+                                onClick={() => {
+                                  setExportMode(a.metadataPrivacy === 'account' ? 'cleanMetadata' : 'keepAll');
+                                  setExporting(a);
+                                }}
                                 className="flex-1 inline-flex items-center justify-center gap-1.5 py-1.5 text-[11px] font-semibold bg-[#0A84FF] text-white rounded-lg cursor-pointer"
                               >
                                 <Share2 className="w-3.5 h-3.5" />
@@ -738,6 +796,64 @@ export function IOSSimulator({ onNotify }: IOSSimulatorProps) {
                 </div>
               )}
             </div>
+
+            {/* Export options sheet */}
+            {exporting && (
+              <div className="absolute inset-0 bg-black/75 flex items-end p-3 z-20">
+                <div className="w-full bg-[#1C1C1E] rounded-2xl border border-white/15 p-4 space-y-3">
+                  <div className="flex items-center justify-between">
+                    <span className="text-sm font-semibold text-white">Экспорт .ipa</span>
+                    <button
+                      type="button"
+                      onClick={() => setExporting(null)}
+                      className="text-xs text-[#94A3B8] hover:text-white cursor-pointer"
+                    >
+                      Закрыть
+                    </button>
+                  </div>
+                  <div className="text-[11px] font-mono text-[#94A3B8]">
+                    {exporting.displayName} v{exporting.version} · SINF: {exporting.sinfCount} · cryptId: {exporting.cryptId}
+                  </div>
+                  <div className="grid grid-cols-3 gap-1 bg-black/40 p-1 rounded-xl">
+                    {(['keepAll', 'cleanMetadata', 'removeSinfs'] as PackageMode[]).map((m) => (
+                      <button
+                        key={m}
+                        type="button"
+                        onClick={() => setExportMode(m)}
+                        className={`py-1.5 px-1 text-[10px] font-medium rounded-lg cursor-pointer ${
+                          exportMode === m ? 'bg-[#0A84FF] text-white' : 'text-[#94A3B8]'
+                        }`}
+                      >
+                        {PACKAGE_MODE_META[m].short}
+                      </button>
+                    ))}
+                  </div>
+                  <p
+                    className={`text-[11px] leading-snug ${
+                      exportMode === 'removeSinfs' && exporting.cryptId === 1 ? 'text-[#FDBA74]' : 'text-[#94A3B8]'
+                    }`}
+                  >
+                    {PACKAGE_MODE_META[exportMode].note}
+                  </p>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const fname = `${exporting.displayName}-v${exporting.version}-${PACKAGE_MODE_META[exportMode].suffix}.ipa`;
+                      pushLog(
+                        exportMode === 'keepAll'
+                          ? `ShareLink(original): ${fname}`
+                          : `RepackIpa(cleanMetadata=true, removeSinfs=${exportMode === 'removeSinfs'}, normalizeZip=true) → ShareLink: ${fname}`
+                      );
+                      onNotify(`Подготовлено: ${fname}`);
+                      setExporting(null);
+                    }}
+                    className="w-full py-2.5 rounded-xl bg-[#0A84FF] text-xs font-semibold text-white cursor-pointer"
+                  >
+                    {exportMode === 'keepAll' ? 'Поделиться оригиналом' : 'Подготовить копию и поделиться'}
+                  </button>
+                </div>
+              </div>
+            )}
 
             {/* Version picker sheet */}
             {versionApp && (

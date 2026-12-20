@@ -39,9 +39,9 @@ export const CORE_PRINCIPLES: CorePrinciple[] = [
   },
   {
     index: '04',
-    title: 'Полный инспектор и перепаковка applekit/ipa',
+    title: 'Режим сохранения SINF и метаданных (до загрузки и до экспорта)',
     description:
-      'Кнопка «Детали» открывает полный разбор: статус подписи, целостность, Team ID, сертификат, профиль, CryptID, SINF, AccountHint, SHA-256 и действия RepackIpa (очистка метаданных, нормализация ZIP, удаление SINF и Portable Manifest).',
+      'В «Покупках», при импорте и в новом листе «Экспорт .ipa» можно выбрать: сохранить личную копию (SINF + iTunesMetadata.plist), очистить метаданные (оставив SINF) или удалить SC_Info/*.sinf и метаданные. Экспорт создаёт копию и не изменяет оригинал в библиотеке.',
   },
 ];
 
@@ -56,21 +56,21 @@ export const PORT_MAPPING: PortMappingRow[] = [
   {
     component: 'Загрузка с Apple CDN',
     originalLogic: 'client.Download(ctx, id, ver, out, progress)',
-    swiftNative: 'StartDownloadIPA + GetTransfer + CancelTransfer',
-    statusLabel: 'МБ/с · ETA · Отмена',
+    swiftNative: 'StartDownloadIPA + GetTransfer + CancelTransfer + RepackIpa',
+    statusLabel: 'МБ/с · Режим SINF',
     targetFile: 'Appleseum/Core/AppController.swift',
   },
   {
     component: 'Загрузка из Appleseum Store',
     originalLogic: 'index.v2.zip + icons.zip + SHA-256 check',
-    swiftNative: 'StoreDownloadManager (URLSessionDownloadDelegate)',
+    swiftNative: 'StoreDownloadManager (URLSessionDownloadDelegate, Swift 5)',
     statusLabel: 'МБ/с · ETA · SHA-256',
     targetFile: 'Appleseum/Core/StoreDownloadManager.swift',
   },
   {
     component: 'История покупок и удалённые',
     originalLogic: 'ph2.itunes.apple.com (client.Catalog progress)',
-    swiftNative: 'PurchasesView (Все / Удалённые / Активные) + иконки',
+    swiftNative: 'PurchasesView + выбор режима IPA до загрузки',
     statusLabel: '1-в-1 (Go core)',
     targetFile: 'Appleseum/Views/PurchasesView.swift',
   },
@@ -82,9 +82,9 @@ export const PORT_MAPPING: PortMappingRow[] = [
     targetFile: 'Appleseum/Views/StoreView.swift',
   },
   {
-    component: 'Инспектор и перепаковка .ipa',
+    component: 'Экспорт, инспектор и перепаковка .ipa',
     originalLogic: 'applekit/ipa.InspectDetails + RepackIpa',
-    swiftNative: 'DownloadsView + лист «Инспектор IPA»',
+    swiftNative: 'DownloadsView + лист «Экспорт .ipa» + «Инспектор IPA»',
     statusLabel: '1-в-1 (Go core)',
     targetFile: 'Appleseum/Views/DownloadsView.swift',
   },
@@ -92,27 +92,27 @@ export const PORT_MAPPING: PortMappingRow[] = [
 
 export const ENGINEERING_NOTES: EngineeringNote[] = [
   {
-    title: 'Почему на скриншоте «МТС Банк» крутился бесконечный спиннер',
-    summary: 'Старая версия использовала URLSession.shared.download(from:) без делегата прогресса.',
+    title: 'Исправление ошибки сборки GitHub Actions (Step 10, exit code 65)',
+    summary: 'Сборка 2704 падала на xcodebuild при строгом режиме SWIFT_VERSION: "6.0".',
     detail:
-      'Сама ссылка в index.v2.yaml (ru.mtsbank.mobbank.beta v1.3, 62 319 672 байт) отвечает HTTP 200. Но URLSession.shared.download(from:) не отдаёт промежуточные байты, скорость, ETA или статус ожидания — поэтому во время загрузки отображался только спиннер «Загрузка…». В новой сборке (2704) подключён StoreDownloadManager с реальной скоростью, процентами, таймером ожидания, таймаутами и отменой.',
+      'Сборка libappleseum.a (Go 1.27) и XcodeGen проходили успешно. В сборке 2704 появился StoreDownloadManager, который создавался прямо в AppController.init() с [weak self], что в сочетании с SWIFT_VERSION: "6.0" вызывало ошибку изоляции/инициализации. В сборке 2705 проект переведён на SWIFT_VERSION: "5.0" + minimal, StoreDownloadManager создаётся лениво через ensureStoreDownloader() без захвата self в init(), URLSession также инициализируется лениво, а все колбэки переведены на immutable let и lock.withLock.',
   },
   {
-    title: 'Потоковый прогресс для Apple Account (StartDownloadIPA)',
-    summary: 'Раньше в client.Download передавался nil вместо callback.',
+    title: 'Выбор «сохранять DRM/SINF или нет» до загрузки и до экспорта',
+    summary: 'Реальные возможности applekit/ipa v1.2.1 без ложной расшифровки FairPlay.',
     detail:
-      'В ios-engine/main.go добавлен реестр активных задач с context.WithCancel и EWMA-расчётом скорости. Swift опрашивает Appleseum_GetTransfer каждые 250 мс и показывает этап (Подготовка лицензии / Загрузка с CDN Apple / Сборка IPA), скачанные мегабайты, скорость и оставшееся время.',
+      'Оригинальный hyperion-cs/appleseum не расшифровывает FairPlay (cryptId = 1), а управляет метаданными владельца (iTunesMetadata.plist) и файлами привязки SC_Info/*.sinf (а также PortableManifest). Теперь в «Покупках», импорте и листе «Экспорт .ipa» доступны 3 режима: «Личная (с SINF)», «Без метаданных» (CleanMetadata + NormalizeZip) и «Без SINF» (CleanMetadata + RemoveSinfs + предупреждение для cryptId = 1). Экспорт создаёт отдельную временную копию, не перезаписывая файл в библиотеке.',
   },
   {
-    title: 'Какие функции из appleseum v1.2.1 добавлены в эту сборку',
-    summary: 'Иконки icons.zip, все версии Store, прогресс покупок и полный инспектор IPA.',
+    title: 'Живой загрузчик для Apple Account и Appleseum Store',
+    summary: 'Полоса прогресса, МБ/с, ETA, Отмена и Повтор.',
     detail:
-      'Добавлены загрузка архива icons.zip для StoreView, отображение всех версий каждого приложения в index.v2.yaml, обложки покупок через artworkUrl, полоса прогресса синхронизации ph2.itunes.apple.com, полный лист «Инспектор IPA» (подпись, Team ID, профиль, сертификат, CryptID, SINF, AccountHint) и все флаги RepackIpa.',
+      'В StoreDownloadManager используется URLSessionDownloadDelegate с EWMA-скоростью, таймаутами и проверкой SHA-256. Для Apple Account Swift опрашивает Appleseum_GetTransfer каждые 250 мс и показывает этап, скачанные мегабайты, скорость и оставшееся время.',
   },
   {
     title: 'Что намеренно НЕ переносилось по вашему запросу',
     summary: 'Локальный HTTP/OTA-сервер и itms-services://.',
     detail:
-      'В предыдущем запросе вы попросили убрать локальный сервер и установку по itms-services:// — эти модули (и зависимый от них QR-код/mDNS/iSH-режим) остаются полностью выключенными. Для экспорта используется нативный ShareLink.',
+      'По вашему запросу локальный сервер, установка по itms-services://, QR/mDNS и iSH-режим остаются полностью выключенными. Для выгрузки файла используется нативный ShareLink.',
   },
 ];

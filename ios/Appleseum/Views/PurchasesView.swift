@@ -46,6 +46,16 @@ struct PurchasesView: View {
                         .pickerStyle(.segmented)
                     }
 
+                    Section {
+                        Picker("Режим сохранения IPA", selection: $controller.defaultPackageMode) {
+                            ForEach(IPAPackageMode.allCases) { mode in
+                                Text(mode.shortTitle).tag(mode)
+                            }
+                        }
+                    } footer: {
+                        Text(controller.defaultPackageMode.explanation)
+                    }
+
                     if controller.isPurchasesLoading && controller.purchases.isEmpty {
                         Section {
                             VStack(alignment: .leading, spacing: 8) {
@@ -182,10 +192,23 @@ struct PurchasesView: View {
             } else {
                 HStack(spacing: 8) {
                     Button("Скачать IPA") {
-                        Task { await controller.downloadPurchase(app) }
+                        Task { await controller.downloadPurchase(app, mode: controller.defaultPackageMode) }
                     }
                     .buttonStyle(.borderedProminent)
                     .controlSize(.small)
+
+                    Menu {
+                        ForEach(IPAPackageMode.allCases) { mode in
+                            Button(mode.title) {
+                                Task { await controller.downloadPurchase(app, mode: mode) }
+                            }
+                        }
+                    } label: {
+                        Image(systemName: "ellipsis.circle")
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+                    .accessibilityLabel("Выбрать режим сохранения")
 
                     Button("Версии") {
                         versionPickerApp = app

@@ -148,6 +148,52 @@ struct IPADetails: Codable, Sendable {
     let certExpired: Bool
 }
 
+enum IPAPackageMode: String, CaseIterable, Identifiable, Codable, Sendable {
+    case keepAll
+    case cleanMetadata
+    case removeSinfs
+
+    var id: String { rawValue }
+
+    var shortTitle: String {
+        switch self {
+        case .keepAll: return "Личная (с SINF)"
+        case .cleanMetadata: return "Без метаданных"
+        case .removeSinfs: return "Без SINF"
+        }
+    }
+
+    var title: String {
+        switch self {
+        case .keepAll: return "Личная копия (сохранить SINF и метаданные)"
+        case .cleanMetadata: return "Очистить метаданные (оставить SINF)"
+        case .removeSinfs: return "Удалить SINF и метаданные (без DRM-привязки)"
+        }
+    }
+
+    var explanation: String {
+        switch self {
+        case .keepAll:
+            return "Сохраняет оригинальный iTunesMetadata.plist и SC_Info/*.sinf для установки под тем же Apple Account."
+        case .cleanMetadata:
+            return "Удаляет email, DSID и данные владельца из iTunesMetadata.plist, оставляя FairPlay SINF и нормализуя ZIP."
+        case .removeSinfs:
+            return "Удаляет данные аккаунта и SC_Info/*.sinf. Внимание: зашифрованные приложения (cryptId = 1) не запустятся без ключа FairPlay или переподписи."
+        }
+    }
+
+    var fileSuffix: String {
+        switch self {
+        case .keepAll: return "original"
+        case .cleanMetadata: return "clean-meta"
+        case .removeSinfs: return "no-sinf"
+        }
+    }
+
+    var cleanMetadataFlag: Bool { self != .keepAll }
+    var removeSinfsFlag: Bool { self == .removeSinfs }
+}
+
 enum PackageState: String, Codable, Sendable {
     case downloading
     case processing
@@ -172,6 +218,7 @@ struct IPAArchiveRecord: Identifiable, Codable, Equatable, Sendable {
     var sourceVersionId: String?
     var sourceDownloadUrl: String?
     var expectedSha256: String?
+    var sourcePackageMode: IPAPackageMode?
     var state: PackageState
     var stageLabel: String
     var receivedBytes: Int64
@@ -238,5 +285,15 @@ struct IPAArchiveRecord: Identifiable, Codable, Equatable, Sendable {
         let min = sec / 60
         let rem = sec % 60
         return rem == 0 ? "~\(min) мин" : "~\(min) мин \(rem) с"
+    }
+
+    var filePrivacySummary: String {
+        if metadataPrivacy == "account" {
+            return "account_data (есть данные аккаунта)"
+        }
+        if sinfCount > 0 && portableManifest != "valid" {
+            return "sinf_traces (привязка SINF)"
+        }
+        return "clean (без данных аккаунта)"
     }
 }

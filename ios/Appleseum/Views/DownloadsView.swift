@@ -4,16 +4,26 @@ import UniformTypeIdentifiers
 struct DownloadsView: View {
     @Bindable var controller: AppController
     @State private var showFileImporter = false
-    @State private var cleanOnImport = true
+    @State private var importMode: IPAPackageMode = .cleanMetadata
     @State private var renamingRecord: IPAArchiveRecord?
     @State private var renameDraft = ""
     @State private var inspectingRecord: IPAArchiveRecord?
+    @State private var exportingRecord: IPAArchiveRecord?
+    @State private var exportMode: IPAPackageMode = .keepAll
+    @State private var exportRemovePortable = false
+    @State private var preparedExportURL: URL?
+    @State private var isPreparingExport = false
+    @State private var exportError: String?
 
     var body: some View {
         NavigationStack {
             List {
                 Section {
-                    Toggle("Очищать iTunesMetadata.plist при импорте", isOn: $cleanOnImport)
+                    Picker("Режим импорта", selection: $importMode) {
+                        ForEach(IPAPackageMode.allCases) { mode in
+                            Text(mode.shortTitle).tag(mode)
+                        }
+                    }
                     Button {
                         showFileImporter = true
                     } label: {
@@ -21,7 +31,7 @@ struct DownloadsView: View {
                             .fontWeight(.medium)
                     }
                 } footer: {
-                    Text("Инспекция и перепаковка выполняются через оригинальный applekit/ipa (v1.2.1).")
+                    Text("\(importMode.explanation) Обработка выполняется через оригинальный applekit/ipa (v1.2.1).")
                 }
 
                 if controller.archives.isEmpty {
@@ -50,7 +60,7 @@ struct DownloadsView: View {
                 allowsMultipleSelection: false
             ) { result in
                 if case .success(let urls) = result, let first = urls.first {
-                    Task { await controller.importLocalIPA(from: first, cleanMetadata: cleanOnImport) }
+                    Task { await controller.importLocalIPA(from: first, mode: importMode) }
                 }
             }
             .alert("Переименовать пакет", isPresented: Binding(
@@ -68,6 +78,9 @@ struct DownloadsView: View {
             }
             .sheet(item: $inspectingRecord) { rec in
                 inspectorSheet(rec)
+            }
+            .sheet(item: $exportingRecord) { rec in
+                exportSheet(rec)
             }
         }
     }
@@ -149,8 +162,14 @@ struct DownloadsView: View {
                 }
 
                 HStack(spacing: 8) {
-                    if let fileURL = record.localIPAURL {
-                        ShareLink(item: fileURL) {
+                    if record.localIPAURL != nil {
+                        Button {
+                            exportMode = record.metadataPrivacy == "account" ? .cleanMetadata : .keepAll
+                            exportRemovePortable = false
+                            preparedExportURL = nil
+                            exportError = nil
+                            exportingRecord = record
+                        } label: {
                             Label("Экспорт .ipa", systemImage: "square.and.arrow.up")
                         }
                         .buttonStyle(.borderedProminent)
@@ -219,6 +238,7 @@ struct DownloadsView: View {
                     }
                     LabeledContent("CryptID", value: "\(rec.cryptId)")
                     LabeledContent("SINF записей", value: "\(rec.sinfCount)")
+                    LabeledContent("Приватность файла", value: rec.filePrivacySummary)
                     LabeledContent("Метаданные", value: rec.metadataPrivacy)
                     if !rec.accountHint.isEmpty { LabeledContent("Account Hint", value: rec.accountHint) }
                     LabeledContent("Portable Manifest", value: rec.portableManifest)
@@ -262,6 +282,118 @@ struct DownloadsView: View {
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button("Закрыть") { inspectingRecord = nil }
+                }
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func exportSheet(_ rec: IPAArchiveRecord) -> some View {
+        NavigationStack {
+            Form {
+                Section("Текущий файл") {
+                    LabeledContent("Приложение", value: "\(rec.displayName) v\(rec.version)")
+                    LabeledContent("Приватность", value: rec.filePrivacySummary)
+                    LabeledContent("Метаданные", value: rec.metadataPrivacy)
+                    LabeledContent("SINF записей", value: "\(rec.sinfCount)")
+                    LabeledContent("CryptID", value: "\(rec.cryptId)")
+                    LabeledContent("Portable Manifest", value: rec.portableManifest)
+                }
+
+                Section {
+                    Picker("Режим экспорта", selection: $exportMode) {
+                        ForEach(IPAPackageMode.allCases) { mode in
+                            Text(mode.shortTitle).tag(mode)
+                        }
+                    }
+                    .pickerStyle(.segmented)
+                    .onChange(of: exportMode) { _, _ in
+                        preparedExportURL = nil
+                        exportError = nil
+                    }
+
+                    Text(exportMode.title)
+                        .font(.subheadline.weight(.medium))
+
+                    if rec.portableManifest != "absent" {
+                        Toggle("Удалить AppleseumManifest.json", isOn: $exportRemovePortable)
+                            .onChange(of: exportRemovePortable) { _, _ in
+                                preparedExportURL = nil
+                                exportError = nil
+                            }
+                    }
+                } footer: {
+                    Text(exportMode.explanation)
+                }
+
+                if exportMode == .removeSinfs && rec.cryptId == 1 {
+                    Section {
+                        Text("Этот бинарник зашифрован FairPlay (cryptId = 1). Удаление SC_Info/*.sinf убирает привязку к аккаунту, но не расшифровывает приложение — без валидного ключа FairPlay или переподписи оно не запустится на iOS.")
+                            .font(.footnote)
+                            .foregroundStyle(.orange)
+                    }
+                }
+
+                if let exportError {
+                    Section("Ошибка") {
+                        Text(exportError)
+                            .font(.footnote)
+                            .foregroundStyle(.red)
+                    }
+                }
+
+                Section {
+                    if let readyURL = preparedExportURL {
+                        ShareLink(item: readyURL) {
+                            Label("Поделиться / Сохранить .ipa", systemImage: "square.and.arrow.up")
+                                .fontWeight(.semibold)
+                                .frame(maxWidth: .infinity)
+                        }
+                    } else if exportMode == .keepAll && !exportRemovePortable, let origURL = rec.localIPAURL {
+                        ShareLink(item: origURL) {
+                            Label("Поделиться оригиналом .ipa", systemImage: "square.and.arrow.up")
+                                .fontWeight(.semibold)
+                                .frame(maxWidth: .infinity)
+                        }
+                    } else {
+                        Button {
+                            isPreparingExport = true
+                            exportError = nil
+                            Task {
+                                do {
+                                    preparedExportURL = try await controller.prepareExportFile(
+                                        for: rec,
+                                        mode: exportMode,
+                                        removePortable: exportRemovePortable
+                                    )
+                                } catch {
+                                    exportError = error.localizedDescription
+                                }
+                                isPreparingExport = false
+                            }
+                        } label: {
+                            if isPreparingExport {
+                                HStack(spacing: 8) {
+                                    ProgressView()
+                                    Text("Подготовка копии applekit/ipa…")
+                                }
+                                .frame(maxWidth: .infinity)
+                            } else {
+                                Text("Подготовить копию для экспорта")
+                                    .fontWeight(.semibold)
+                                    .frame(maxWidth: .infinity)
+                            }
+                        }
+                        .disabled(isPreparingExport)
+                    }
+                } footer: {
+                    Text("Оригинальный файл в библиотеке не изменяется: при очистке или удалении SINF создаётся отдельная копия.")
+                }
+            }
+            .navigationTitle("Экспорт .ipa")
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Закрыть") { exportingRecord = nil }
                 }
             }
         }

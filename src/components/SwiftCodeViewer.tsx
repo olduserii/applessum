@@ -142,7 +142,7 @@ export function SwiftCodeViewer({
         <div>
           <h2 className="text-xl font-bold text-[#0F172A]">Исходники нативного проекта iOS</h2>
           <p className="text-sm text-[#475569] mt-0.5">
-            {files.length} файлов · Go 1.27 (applekit c-archive) + Swift 6 / SwiftUI · сборка через XcodeGen
+            {files.length} файлов · Go 1.27 (applekit c-archive) + Swift 5 / SwiftUI · сборка через XcodeGen
           </p>
         </div>
       </div>

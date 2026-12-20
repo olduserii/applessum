@@ -31,7 +31,7 @@ export function OverviewSection({
               <AppIconMark size={52} />
               <div>
                 <p className="text-xs font-medium text-[#475569] tabular-nums">
-                  Go 1.27 (applekit c-archive) · Swift 6 · SwiftUI · Без локального сервера
+                  Go 1.27 (applekit c-archive) · Swift 5 · SwiftUI · Без локального сервера
                 </p>
                 <h1 className="text-2xl sm:text-3xl font-bold tracking-tight text-[#0F172A] mt-0.5">
                   Appleseum iOS: настоящий движок v1.2.1
@@ -91,7 +91,7 @@ export function OverviewSection({
         <div className="mt-8 pt-6 border-t border-[#E2E8F0] flex flex-col sm:flex-row sm:items-start gap-3">
           <ShieldCheck className="w-5 h-5 text-[#0066CC] shrink-0 mt-0.5" />
           <p className="text-xs sm:text-[13px] leading-relaxed text-[#475569]">
-            <strong className="font-semibold text-[#0F172A]">Исправление экрана загрузки со скриншота («МТС Банк»):</strong> ссылка из <span className="font-mono text-[12px]">index.v2.yaml</span> рабочая (HTTP 200, 62,3 МБ), но старый <span className="font-mono text-[12px]">URLSession.shared.download</span> не показывал прогресс, скорость и не давал отменить. В сборке <strong>2704</strong> добавлены живой <span className="font-mono text-[12px]">StoreDownloadManager</span> и потоковый <span className="font-mono text-[12px]">StartDownloadIPA</span> с <span className="font-mono text-[12px]">МБ/с</span>, ETA, таймером подключения, отменой, повтором и проверкой SHA-256.
+            <strong className="font-semibold text-[#0F172A]">Сборка 2705 — исправление CI и режим SINF/метаданных:</strong> проект переведён на <span className="font-mono text-[12px]">SWIFT_VERSION: 5.0</span> с ленивым <span className="font-mono text-[12px]">StoreDownloadManager</span> (без захвата <span className="font-mono text-[12px]">self</span> в <span className="font-mono text-[12px]">init()</span>). В «Покупках», импорте и листе «Экспорт .ipa» добавлен выбор: сохранить личную копию (SINF + метаданные), очистить <span className="font-mono text-[12px]">iTunesMetadata.plist</span> или удалить <span className="font-mono text-[12px]">SC_Info/*.sinf</span> (экспорт не изменяет оригинал).
           </p>
         </div>
       </section>
@@ -102,7 +102,7 @@ export function OverviewSection({
           <h2 className="text-lg font-semibold text-[#0F172A]">
             Что теперь портировано 1-в-1
           </h2>
-          <span className="text-xs text-[#64748B] whitespace-nowrap">Версия сборки 2704</span>
+          <span className="text-xs text-[#64748B] whitespace-nowrap">Версия сборки 2705</span>
         </div>
 
         <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
@@ -123,7 +123,7 @@ export function OverviewSection({
       <section className="space-y-4">
         <div className="flex items-baseline justify-between gap-4">
           <h2 className="text-lg font-semibold text-[#0F172A]">
-            Архитектура моста Go → Swift 6
+            Архитектура моста Go → Swift 5
           </h2>
           <span className="text-xs text-[#64748B] whitespace-nowrap">Нажмите на файл для просмотра кода</span>
         </div>

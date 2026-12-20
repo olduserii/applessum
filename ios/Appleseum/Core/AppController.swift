@@ -25,11 +25,17 @@ final class AppController {
     var archives: [IPAArchiveRecord] = []
     var toastMessage: String?
 
+    var defaultPackageMode: IPAPackageMode = .cleanMetadata {
+        didSet {
+            UserDefaults.standard.set(defaultPackageMode.rawValue, forKey: "appleseum.defaultPackageMode.v1")
+        }
+    }
+
     @ObservationIgnored private let vault = KeychainVault()
     @ObservationIgnored private let dataDir: URL
     @ObservationIgnored private let ipaDir: URL
     @ObservationIgnored private let storeCacheDir: URL
-    @ObservationIgnored private var storeDownloader: StoreDownloadManager!
+    @ObservationIgnored private var storeDownloader: StoreDownloadManager?
     @ObservationIgnored private var applePollTasks: [UUID: Task<Void, Never>] = [:]
     @ObservationIgnored private var storePollTimers: [UUID: Task<Void, Never>] = [:]
 
@@ -43,7 +49,17 @@ final class AppController {
         try? FileManager.default.createDirectory(at: storeCacheDir, withIntermediateDirectories: true)
         try? FileManager.default.createDirectory(at: ipaDir, withIntermediateDirectories: true)
 
-        self.storeDownloader = StoreDownloadManager(
+        if let rawMode = UserDefaults.standard.string(forKey: "appleseum.defaultPackageMode.v1"),
+           let savedMode = IPAPackageMode(rawValue: rawMode) {
+            self.defaultPackageMode = savedMode
+        }
+    }
+
+    private func ensureStoreDownloader() -> StoreDownloadManager {
+        if let existing = storeDownloader {
+            return existing
+        }
+        let manager = StoreDownloadManager(
             onProgress: { [weak self] id, snap in
                 Task { @MainActor [weak self] in
                     self?.handleStoreProgress(id: id, snap: snap)
@@ -55,6 +71,8 @@ final class AppController {
                 }
             }
         )
+        storeDownloader = manager
+        return manager
     }
 
     func iconFileURL(for iconName: String) -> URL? {
@@ -82,7 +100,7 @@ final class AppController {
     func handleIncomingURL(_ url: URL) {
         guard url.pathExtension.lowercased() == "ipa" else { return }
         selectedTab = 3
-        Task { await importLocalIPA(from: url, cleanMetadata: false) }
+        Task { await importLocalIPA(from: url, mode: defaultPackageMode) }
     }
 
     func showToast(_ message: String) {
@@ -189,13 +207,14 @@ final class AppController {
 
     // MARK: - Apple Account Download (with real progress, speed, ETA & cancel)
 
-    func downloadPurchase(_ app: AccountPurchase, versionId: String = "") async {
+    func downloadPurchase(_ app: AccountPurchase, versionId: String = "", mode: IPAPackageMode? = nil) async {
+        let selectedMode = mode ?? defaultPackageMode
         let id = UUID()
         let taskId = id.uuidString
         let safeName = sanitizeFilename(app.name)
         let outURL = ipaDir.appendingPathComponent("\(safeName)-\(app.id)-\(id.uuidString.prefix(6)).ipa")
 
-        let record = makeEmptyRecord(
+        var mutable = makeEmptyRecord(
             id: id,
             displayName: app.name,
             bundleId: "ID \(app.id)",
@@ -205,13 +224,13 @@ final class AppController {
             sourceLabel: app.delisted ? "Покупки (удалено)" : "Покупки Apple",
             totalBytes: app.size ?? 0
         )
-        var mutable = record
         mutable.sourceAppId = app.id
         mutable.sourceVersionId = versionId
+        mutable.sourcePackageMode = selectedMode
         mutable.stageLabel = "Подключение к Apple…"
         archives.insert(mutable, at: 0)
         persistArchives()
-        showToast("Загрузка «\(app.name)» начата")
+        showToast("Загрузка «\(app.name)» (\(selectedMode.shortTitle))")
 
         do {
             try await AppleseumCoreBridge.startDownloadIPA(
@@ -220,7 +239,7 @@ final class AppController {
                 versionId: versionId,
                 outPath: outURL.path
             )
-            startPollingAppleTransfer(id: id, taskId: taskId)
+            startPollingAppleTransfer(id: id, taskId: taskId, mode: selectedMode)
         } catch {
             updateArchive(id: id) {
                 $0.state = .failed
@@ -230,7 +249,7 @@ final class AppController {
         }
     }
 
-    private func startPollingAppleTransfer(id: UUID, taskId: String) {
+    private func startPollingAppleTransfer(id: UUID, taskId: String, mode: IPAPackageMode) {
         applePollTasks[id]?.cancel()
         applePollTasks[id] = Task { [weak self] in
             while !Task.isCancelled {
@@ -254,12 +273,33 @@ final class AppController {
                                 $0.speedBps = 0
                             }
                         } else if snap.ok, let finalPath = snap.finalPath {
-                            self.updateArchive(id: id, persist: false) {
-                                $0.state = .processing
-                                $0.stageLabel = "Анализ applekit/ipa…"
-                                $0.speedBps = 0
+                            let details: IPADetails
+                            if mode == .keepAll {
+                                self.updateArchive(id: id, persist: false) {
+                                    $0.state = .processing
+                                    $0.stageLabel = "Анализ applekit/ipa…"
+                                    $0.speedBps = 0
+                                }
+                                details = try await AppleseumCoreBridge.inspectIPA(path: finalPath)
+                            } else {
+                                self.updateArchive(id: id, persist: false) {
+                                    $0.state = .processing
+                                    $0.stageLabel = mode == .removeSinfs
+                                        ? "Удаление SINF и метаданных…"
+                                        : "Очистка iTunesMetadata.plist…"
+                                    $0.speedBps = 0
+                                }
+                                details = try await AppleseumCoreBridge.repackIPA(
+                                    srcPath: finalPath,
+                                    dstPath: finalPath,
+                                    options: RepackOptionsDTO(
+                                        cleanMetadata: mode.cleanMetadataFlag,
+                                        removeSinfs: mode.removeSinfsFlag,
+                                        removePortable: false,
+                                        normalizeZip: true
+                                    )
+                                )
                             }
-                            let details = try await AppleseumCoreBridge.inspectIPA(path: finalPath)
                             self.applyDetails(details, to: id, url: URL(fileURLWithPath: finalPath))
                             self.showToast("Готово: \(details.displayName)")
                         } else {
@@ -349,7 +389,7 @@ final class AppController {
                 }
             }
         }
-        storeDownloader.start(id: id, url: url, destination: destURL)
+        ensureStoreDownloader().start(id: id, url: url, destination: destURL)
     }
 
     private func handleStoreProgress(id: UUID, snap: StoreDownloadProgress) {
@@ -424,7 +464,7 @@ final class AppController {
         }
         storePollTimers[id]?.cancel()
         storePollTimers.removeValue(forKey: id)
-        storeDownloader.cancel(id: id)
+        storeDownloader?.cancel(id: id)
 
         updateArchive(id: id) {
             $0.state = .cancelled
@@ -437,6 +477,7 @@ final class AppController {
         guard let rec = archives.first(where: { $0.id == id }) else { return }
         if let appId = rec.sourceAppId {
             let vid = rec.sourceVersionId ?? ""
+            let mode = rec.sourcePackageMode ?? defaultPackageMode
             let safeName = sanitizeFilename(rec.displayName)
             let outURL = ipaDir.appendingPathComponent("\(safeName)-\(appId)-\(id.uuidString.prefix(6)).ipa")
             updateArchive(id: id) {
@@ -455,7 +496,7 @@ final class AppController {
                         versionId: vid,
                         outPath: outURL.path
                     )
-                    startPollingAppleTransfer(id: id, taskId: id.uuidString)
+                    startPollingAppleTransfer(id: id, taskId: id.uuidString, mode: mode)
                 } catch {
                     updateArchive(id: id) {
                         $0.state = .failed
@@ -480,7 +521,7 @@ final class AppController {
 
     // MARK: - Import & Repack IPA (applekit/ipa)
 
-    func importLocalIPA(from url: URL, cleanMetadata: Bool) async {
+    func importLocalIPA(from url: URL, mode: IPAPackageMode) async {
         let scoped = url.startAccessingSecurityScopedResource()
         defer { if scoped { url.stopAccessingSecurityScopedResource() } }
 
@@ -498,8 +539,9 @@ final class AppController {
             sourceLabel: "Импорт .ipa",
             totalBytes: 0
         )
+        record.sourcePackageMode = mode
         record.state = .processing
-        record.stageLabel = "Анализ applekit/ipa…"
+        record.stageLabel = mode == .keepAll ? "Анализ applekit/ipa…" : "Обработка applekit/ipa…"
         archives.insert(record, at: 0)
         persistArchives()
 
@@ -509,10 +551,19 @@ final class AppController {
             }
             try FileManager.default.copyItem(at: url, to: destURL)
             let details: IPADetails
-            if cleanMetadata {
-                details = try await AppleseumCoreBridge.unbindIPA(srcPath: destURL.path, dstPath: destURL.path)
-            } else {
+            if mode == .keepAll {
                 details = try await AppleseumCoreBridge.inspectIPA(path: destURL.path)
+            } else {
+                details = try await AppleseumCoreBridge.repackIPA(
+                    srcPath: destURL.path,
+                    dstPath: destURL.path,
+                    options: RepackOptionsDTO(
+                        cleanMetadata: mode.cleanMetadataFlag,
+                        removeSinfs: mode.removeSinfsFlag,
+                        removePortable: false,
+                        normalizeZip: true
+                    )
+                )
             }
             applyDetails(details, to: id, url: destURL)
             showToast("Импортировано: \(details.displayName)")
@@ -523,6 +574,37 @@ final class AppController {
                 $0.errorMessage = error.localizedDescription
             }
         }
+    }
+
+    /// Создаёт копию IPA в нужном режиме перед экспортом (оригинал в библиотеке не изменяется).
+    func prepareExportFile(for record: IPAArchiveRecord, mode: IPAPackageMode, removePortable: Bool = false) async throws -> URL {
+        guard let srcURL = record.localIPAURL else {
+            throw EngineCallError(code: "missing_file", message: "Файл IPA не найден.")
+        }
+        if mode == .keepAll && !removePortable {
+            return srcURL
+        }
+        let exportDir = FileManager.default.temporaryDirectory.appendingPathComponent("AppleseumExports", isDirectory: true)
+        try FileManager.default.createDirectory(at: exportDir, withIntermediateDirectories: true)
+
+        let suffix = removePortable ? "\(mode.fileSuffix)-no-manifest" : mode.fileSuffix
+        let dstName = "\(sanitizeFilename(record.displayName))-v\(sanitizeFilename(record.version))-\(suffix).ipa"
+        let dstURL = exportDir.appendingPathComponent(dstName)
+        if FileManager.default.fileExists(atPath: dstURL.path) {
+            try FileManager.default.removeItem(at: dstURL)
+        }
+
+        _ = try await AppleseumCoreBridge.repackIPA(
+            srcPath: srcURL.path,
+            dstPath: dstURL.path,
+            options: RepackOptionsDTO(
+                cleanMetadata: mode.cleanMetadataFlag,
+                removeSinfs: mode.removeSinfsFlag,
+                removePortable: removePortable,
+                normalizeZip: true
+            )
+        )
+        return dstURL
     }
 
     func repackArchive(
@@ -605,6 +687,7 @@ final class AppController {
             sourceVersionId: nil,
             sourceDownloadUrl: nil,
             expectedSha256: nil,
+            sourcePackageMode: nil,
             state: .downloading,
             stageLabel: "Подключение…",
             receivedBytes: 0,

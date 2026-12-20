@@ -52,10 +52,14 @@ struct StoreView: View {
                         description: Text("Потяните вниз, чтобы обновить index.v2.zip из appleseum-store.")
                     )
                 } else {
-                    Section("Appleseum Store · \(filteredApps.count)") {
+                    Section {
                         ForEach(filteredApps) { app in
                             storeRow(app)
                         }
+                    } header: {
+                        Text("Appleseum Store · \(filteredApps.count)")
+                    } footer: {
+                        Text("Архивы из appleseum-store публикуются очищенными (index.v2.yaml). Настроить SINF или удалить AppleseumManifest.json можно перед экспортом во вкладке «Файлы IPA».")
                     }
                 }
             }
