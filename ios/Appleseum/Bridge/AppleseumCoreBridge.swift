@@ -24,6 +24,8 @@ struct EngineCallError: LocalizedError {
             return "Сервер Apple временно недоступен: \(message)"
         case "purchase_auth_required":
             return "Для загрузки истории покупок требуется повторный вход в аккаунт."
+        case "cancelled":
+            return "Загрузка отменена."
         default:
             return message.isEmpty ? "Ошибка движка (\(code))." : message
         }
@@ -116,6 +118,13 @@ enum AppleseumCoreBridge {
         }.value
     }
 
+    static func getCatalogProgress() async -> CatalogProgressDTO? {
+        await Task.detached(priority: .utility) {
+            let raw = consumeCString(Appleseum_GetCatalogProgress())
+            return try? decodeResult(raw, as: CatalogProgressDTO.self)
+        }.value
+    }
+
     static func listCatalog() async throws -> [AccountPurchase] {
         try await Task.detached(priority: .userInitiated) {
             let raw = consumeCString(Appleseum_ListCatalog())
@@ -130,20 +139,50 @@ enum AppleseumCoreBridge {
         }.value
     }
 
-    static func downloadIPA(appId: Int64, versionId: String, outPath: String) async throws -> String {
+    static func startDownloadIPA(taskId: String, appId: Int64, versionId: String, outPath: String) async throws {
         try await Task.detached(priority: .userInitiated) {
-            let raw = withMutableCString(versionId) { v in
-                withMutableCString(outPath) { p in
-                    consumeCString(Appleseum_DownloadIPA(appId, v, p))
+            let raw = withMutableCString(taskId) { t in
+                withMutableCString(versionId) { v in
+                    withMutableCString(outPath) { p in
+                        consumeCString(Appleseum_StartDownloadIPA(t, appId, v, p))
+                    }
                 }
             }
-            return try decodeResult(raw, as: String.self)
+            _ = try decodeResult(raw, as: String.self)
+        }.value
+    }
+
+    static func getTransfer(taskId: String) async throws -> TransferSnapshot {
+        try await Task.detached(priority: .userInitiated) {
+            let raw = withMutableCString(taskId) { consumeCString(Appleseum_GetTransfer($0)) }
+            return try decodeResult(raw, as: TransferSnapshot.self)
+        }.value
+    }
+
+    static func cancelTransfer(taskId: String) async {
+        await Task.detached(priority: .userInitiated) {
+            _ = withMutableCString(taskId) { consumeCString(Appleseum_CancelTransfer($0)) }
         }.value
     }
 
     static func inspectIPA(path: String) async throws -> IPADetails {
         try await Task.detached(priority: .userInitiated) {
             let raw = withMutableCString(path) { consumeCString(Appleseum_InspectIPA($0)) }
+            return try decodeResult(raw, as: IPADetails.self)
+        }.value
+    }
+
+    static func repackIPA(srcPath: String, dstPath: String, options: RepackOptionsDTO) async throws -> IPADetails {
+        let optsData = try JSONEncoder().encode(options)
+        let optsJSON = String(data: optsData, encoding: .utf8) ?? "{}"
+        return try await Task.detached(priority: .userInitiated) {
+            let raw = withMutableCString(srcPath) { s in
+                withMutableCString(dstPath) { d in
+                    withMutableCString(optsJSON) { o in
+                        consumeCString(Appleseum_RepackIPA(s, d, o))
+                    }
+                }
+            }
             return try decodeResult(raw, as: IPADetails.self)
         }.value
     }
@@ -163,6 +202,13 @@ enum AppleseumCoreBridge {
         try await Task.detached(priority: .userInitiated) {
             let raw = withMutableCString(cacheDir) { consumeCString(Appleseum_FetchStoreIndex($0)) }
             return try decodeResult(raw, as: [StoreCatalogApp].self)
+        }.value
+    }
+
+    static func fetchStoreIcons(cacheDir: String) async throws -> Int {
+        try await Task.detached(priority: .utility) {
+            let raw = withMutableCString(cacheDir) { consumeCString(Appleseum_FetchStoreIcons($0)) }
+            return try decodeResult(raw, as: Int.self)
         }.value
     }
 }

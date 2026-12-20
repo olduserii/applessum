@@ -28,7 +28,10 @@ import (
 	"go.yaml.in/yaml/v3"
 )
 
-const storeIndexArchiveURL = "https://github.com/hyperion-cs/appleseum-store/releases/latest/download/index.v2.zip"
+const (
+	storeIndexArchiveURL = "https://github.com/hyperion-cs/appleseum-store/releases/latest/download/index.v2.zip"
+	storeIconsArchiveURL = "https://github.com/hyperion-cs/appleseum-store/releases/latest/download/icons.zip"
+)
 
 type savedSessionEnvelope struct {
 	OwnerId    string                     `json:"ownerId"`
@@ -59,28 +62,82 @@ type versionListDTO struct {
 	Latest string   `json:"latest"`
 }
 
-type ipaDetailsDTO struct {
-	BundleId         string `json:"bundleId"`
-	DisplayName      string `json:"displayName"`
-	Version          string `json:"version"`
-	Build            string `json:"build"`
-	MinimumOs        string `json:"minimumOs"`
-	VersionId        string `json:"versionId"`
-	ArtistName       string `json:"artistName"`
-	ItemId           int64  `json:"itemId"`
-	SizeBytes        int64  `json:"sizeBytes"`
-	Sha256           string `json:"sha256"`
-	MetadataPrivacy  string `json:"metadataPrivacy"`
-	PortableManifest string `json:"portableManifest"`
-	SinfCount        int    `json:"sinfCount"`
-	CryptId          int    `json:"cryptId"`
+type catalogProgressDTO struct {
+	Loading  bool    `json:"loading"`
+	Progress float64 `json:"progress"`
 }
 
-// Minimal YAML schema matching backend/internal/storeindex/types.go (format v2).
+type transferSnapshot struct {
+	TaskId     string  `json:"taskId"`
+	Stage      string  `json:"stage"`
+	Received   int64   `json:"received"`
+	Total      int64   `json:"total"`
+	SpeedBps   float64 `json:"speedBps"`
+	ElapsedSec float64 `json:"elapsedSec"`
+	Done       bool    `json:"done"`
+	Ok         bool    `json:"ok"`
+	Cancelled  bool    `json:"cancelled"`
+	Code       string  `json:"code,omitempty"`
+	Error      string  `json:"error,omitempty"`
+	FinalPath  string  `json:"finalPath,omitempty"`
+}
+
+type activeTransfer struct {
+	mu       sync.Mutex
+	snap     transferSnapshot
+	started  time.Time
+	lastAt   time.Time
+	lastByte int64
+	cancel   context.CancelFunc
+}
+
+type ipaDetailsDTO struct {
+	BundleId                 string `json:"bundleId"`
+	DisplayName              string `json:"displayName"`
+	Version                  string `json:"version"`
+	Build                    string `json:"build"`
+	MinimumOs                string `json:"minimumOs"`
+	VersionId                string `json:"versionId"`
+	ReleasedAt               string `json:"releasedAt"`
+	ArtistName               string `json:"artistName"`
+	ArtistId                 int64  `json:"artistId"`
+	ItemId                   int64  `json:"itemId"`
+	SizeBytes                int64  `json:"sizeBytes"`
+	Sha256                   string `json:"sha256"`
+	MetadataPrivacy          string `json:"metadataPrivacy"`
+	AccountHint              string `json:"accountHint"`
+	PortableManifest         string `json:"portableManifest"`
+	PortableRecipeCount      int    `json:"portableRecipeCount"`
+	ManifestReplicationCount int    `json:"manifestReplicationCount"`
+	NeedsZipNormalization    bool   `json:"needsZipNormalization"`
+	SinfCount                int    `json:"sinfCount"`
+	CryptId                  int    `json:"cryptId"`
+	CodeSignStatus           string `json:"codeSignStatus"`
+	CodeSignIntegrity        string `json:"codeSignIntegrity"`
+	CodeSignSigner           string `json:"codeSignSigner"`
+	CodeSignTeamId           string `json:"codeSignTeamId"`
+	HasCodeResources         bool   `json:"hasCodeResources"`
+	HasProvisioningProfile   bool   `json:"hasProvisioningProfile"`
+	ProfileType              string `json:"profileType"`
+	ProfileExpiresAt         string `json:"profileExpiresAt"`
+	ProfileExpired           bool   `json:"profileExpired"`
+	CertExpiresAt            string `json:"certExpiresAt"`
+	CertExpired              bool   `json:"certExpired"`
+}
+
+type repackOptionsDTO struct {
+	CleanMetadata  bool `json:"cleanMetadata"`
+	RemoveSinfs    bool `json:"removeSinfs"`
+	RemovePortable bool `json:"removePortable"`
+	NormalizeZip   bool `json:"normalizeZip"`
+}
+
+// YAML schema matching backend/internal/storeindex/types.go (format v2).
 type storeIndexYAML struct {
-	Version    uint64 `yaml:"version"`
-	ReleaseId  string `yaml:"releaseId"`
-	Store      struct {
+	Version     uint64 `yaml:"version"`
+	ReleaseId   string `yaml:"releaseId"`
+	IconsSha256 string `yaml:"iconsSha256"`
+	Store       struct {
 		Id       string `yaml:"id"`
 		Name     string `yaml:"name"`
 		FilesUrl string `yaml:"filesUrl"`
@@ -106,13 +163,17 @@ type storeIndexYAML struct {
 		AppStoreId    uint64   `yaml:"appStoreId"`
 		Name          string   `yaml:"name"`
 		DeveloperName string   `yaml:"developerName"`
+		Icon          string   `yaml:"icon"`
+		Country       string   `yaml:"country"`
 		Categories    []string `yaml:"categories"`
 		Tags          []string `yaml:"tags"`
 		Versions      []struct {
 			Version     string `yaml:"version"`
 			Build       string `yaml:"build"`
 			MinOs       string `yaml:"minOs"`
+			ReleasedAt  string `yaml:"releasedAt"`
 			PublishedAt string `yaml:"publishedAt"`
+			CdHash      string `yaml:"cdHash"`
 			File        struct {
 				Path   string `yaml:"path"`
 				Size   uint64 `yaml:"size"`
@@ -122,30 +183,51 @@ type storeIndexYAML struct {
 	} `yaml:"bundles"`
 }
 
+type storeVersionDTO struct {
+	Version     string `json:"version"`
+	Build       string `json:"build"`
+	MinOs       string `json:"minOs"`
+	ReleasedAt  string `json:"releasedAt"`
+	PublishedAt string `json:"publishedAt"`
+	CdHash      string `json:"cdHash"`
+	SizeBytes   uint64 `json:"sizeBytes"`
+	Sha256      string `json:"sha256"`
+	DownloadUrl string `json:"downloadUrl"`
+}
+
 type storeAppDTO struct {
-	BundleId      string `json:"bundleId"`
-	Name          string `json:"name"`
-	ProductName   string `json:"productName"`
-	DeveloperName string `json:"developerName"`
-	AppStoreId    uint64 `json:"appStoreId"`
-	Category      string `json:"category"`
-	Version       string `json:"version"`
-	Build         string `json:"build"`
-	MinOs         string `json:"minOs"`
-	SizeBytes     uint64 `json:"sizeBytes"`
-	Sha256        string `json:"sha256"`
-	DownloadUrl   string `json:"downloadUrl"`
-	ReleaseId     string `json:"releaseId"`
+	BundleId      string            `json:"bundleId"`
+	Name          string            `json:"name"`
+	ProductName   string            `json:"productName"`
+	DeveloperName string            `json:"developerName"`
+	AppStoreId    uint64            `json:"appStoreId"`
+	Country       string            `json:"country"`
+	Category      string            `json:"category"`
+	Tags          []string          `json:"tags"`
+	Icon          string            `json:"icon"`
+	Version       string            `json:"version"`
+	Build         string            `json:"build"`
+	MinOs         string            `json:"minOs"`
+	SizeBytes     uint64            `json:"sizeBytes"`
+	Sha256        string            `json:"sha256"`
+	DownloadUrl   string            `json:"downloadUrl"`
+	ReleaseId     string            `json:"releaseId"`
+	Versions      []storeVersionDTO `json:"versions"`
 }
 
 type engineState struct {
-	mu      sync.Mutex
-	dataDir string
-	auth    *applekit.Authenticator
-	client  *applekit.Client
+	mu              sync.Mutex
+	dataDir         string
+	auth            *applekit.Authenticator
+	client          *applekit.Client
+	catalogLoading  bool
+	catalogProgress float64
+	transfers       map[string]*activeTransfer
 }
 
-var engine = &engineState{}
+var engine = &engineState{
+	transfers: make(map[string]*activeTransfer),
+}
 
 func encodeC(resp jsonResponse) *C.char {
 	raw, err := json.Marshal(resp)
@@ -158,6 +240,9 @@ func encodeC(resp jsonResponse) *C.char {
 func failCode(err error) string {
 	if err == nil {
 		return ""
+	}
+	if errors.Is(err, context.Canceled) {
+		return "cancelled"
 	}
 	switch applekit.ClassifyLoginError(err) {
 	case applekit.LoginTwoFactorRequired:
@@ -232,6 +317,59 @@ func sha256File(path string) (string, int64, error) {
 		return "", 0, err
 	}
 	return hex.EncodeToString(h.Sum(nil)), n, nil
+}
+
+func buildDetailsDTO(path string) (ipaDetailsDTO, error) {
+	details, err := ipa.InspectDetails(path)
+	if err != nil {
+		return ipaDetailsDTO{}, err
+	}
+	sha, size, err := sha256File(path)
+	if err != nil {
+		return ipaDetailsDTO{}, err
+	}
+
+	name := details.Metadata.Name
+	if name == "" {
+		name = details.ItemName
+	}
+	if name == "" {
+		name = strings.TrimSuffix(filepath.Base(path), filepath.Ext(path))
+	}
+
+	return ipaDetailsDTO{
+		BundleId:                 details.Metadata.Bundle,
+		DisplayName:              name,
+		Version:                  details.Metadata.DisplayVersion,
+		Build:                    details.Metadata.Version,
+		MinimumOs:                details.Metadata.MinimumOs,
+		VersionId:                details.Metadata.VersionId,
+		ReleasedAt:               details.Metadata.ReleasedAt,
+		ArtistName:               details.ArtistName,
+		ArtistId:                 details.ArtistId,
+		ItemId:                   details.ItemId,
+		SizeBytes:                size,
+		Sha256:                   sha,
+		MetadataPrivacy:          string(details.MetadataPrivacy),
+		AccountHint:              details.AccountHint,
+		PortableManifest:         string(details.PortableManifest),
+		PortableRecipeCount:      details.PortableRecipeCount,
+		ManifestReplicationCount: details.ManifestReplicationCount,
+		NeedsZipNormalization:    details.NeedsZipNormalization,
+		SinfCount:                len(details.Sinfs),
+		CryptId:                  details.CodeSign.CryptId,
+		CodeSignStatus:           string(details.CodeSign.Status),
+		CodeSignIntegrity:        string(details.CodeSign.Integrity),
+		CodeSignSigner:           details.CodeSign.Signer,
+		CodeSignTeamId:           details.CodeSign.TeamId,
+		HasCodeResources:         details.CodeSign.HasCodeResources,
+		HasProvisioningProfile:   details.CodeSign.HasProvisioningProfile,
+		ProfileType:              string(details.CodeSign.ProfileType),
+		ProfileExpiresAt:         details.CodeSign.ProfileExpiresAt,
+		ProfileExpired:           details.CodeSign.ProfileExpired,
+		CertExpiresAt:            details.CodeSign.CertExpiresAt,
+		CertExpired:              details.CodeSign.CertExpired,
+	}, nil
 }
 
 //export Appleseum_Free
@@ -321,6 +459,11 @@ func Appleseum_SignOut() *C.char {
 	engine.mu.Lock()
 	defer engine.mu.Unlock()
 
+	for _, t := range engine.transfers {
+		if t.cancel != nil {
+			t.cancel()
+		}
+	}
 	if engine.auth != nil {
 		engine.auth.CancelVerification()
 	}
@@ -331,11 +474,32 @@ func Appleseum_SignOut() *C.char {
 	return encodeC(jsonResponse{Ok: true})
 }
 
+//export Appleseum_GetCatalogProgress
+func Appleseum_GetCatalogProgress() *C.char {
+	engine.mu.Lock()
+	dto := catalogProgressDTO{
+		Loading:  engine.catalogLoading,
+		Progress: engine.catalogProgress,
+	}
+	engine.mu.Unlock()
+	return encodeC(jsonResponse{Ok: true, Data: dto})
+}
+
 //export Appleseum_ListCatalog
 func Appleseum_ListCatalog() *C.char {
 	engine.mu.Lock()
 	client := engine.client
+	engine.catalogLoading = true
+	engine.catalogProgress = 0
 	engine.mu.Unlock()
+
+	defer func() {
+		engine.mu.Lock()
+		engine.catalogLoading = false
+		engine.catalogProgress = 1
+		engine.mu.Unlock()
+	}()
+
 	if client == nil {
 		return encodeC(jsonResponse{Ok: false, Code: "session_expired", Error: "Войдите в Apple Account"})
 	}
@@ -343,7 +507,11 @@ func Appleseum_ListCatalog() *C.char {
 	ctx, cancel := context.WithTimeout(context.Background(), 120*time.Second)
 	defer cancel()
 
-	apps, err := client.Catalog(ctx, nil)
+	apps, err := client.Catalog(ctx, func(p float64) {
+		engine.mu.Lock()
+		engine.catalogProgress = p
+		engine.mu.Unlock()
+	})
 	if err != nil {
 		if applekit.IsPurchaseHistoryAuthentication(err) {
 			return encodeC(jsonResponse{Ok: false, Code: "purchase_auth_required", Error: err.Error()})
@@ -384,6 +552,125 @@ func Appleseum_ListVersions(appId C.longlong) *C.char {
 	return encodeC(jsonResponse{Ok: true, Data: versionListDTO{Ids: ids, Latest: latest}})
 }
 
+//export Appleseum_StartDownloadIPA
+func Appleseum_StartDownloadIPA(taskIdC *C.char, appId C.longlong, versionIdC, outPathC *C.char) *C.char {
+	taskId := C.GoString(taskIdC)
+	versionId := C.GoString(versionIdC)
+	outPath := C.GoString(outPathC)
+
+	engine.mu.Lock()
+	client := engine.client
+	auth := engine.auth
+	engine.mu.Unlock()
+	if client == nil {
+		return encodeC(jsonResponse{Ok: false, Code: "session_expired", Error: "Войдите в Apple Account"})
+	}
+
+	if err := os.MkdirAll(filepath.Dir(outPath), 0o700); err != nil {
+		return encodeC(jsonResponse{Ok: false, Code: "io_error", Error: err.Error()})
+	}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	now := time.Now()
+	t := &activeTransfer{
+		snap: transferSnapshot{
+			TaskId: taskId,
+			Stage:  "connecting",
+		},
+		started: now,
+		lastAt:  now,
+		cancel:  cancel,
+	}
+
+	engine.mu.Lock()
+	engine.transfers[taskId] = t
+	engine.mu.Unlock()
+
+	go func() {
+		defer cancel()
+		finalPath, err := client.Download(ctx, int64(appId), versionId, outPath, func(p applekit.DownloadProgress) {
+			t.mu.Lock()
+			defer t.mu.Unlock()
+			now := time.Now()
+			t.snap.Stage = p.Stage
+			t.snap.Received = p.Received
+			t.snap.Total = p.Total
+			t.snap.ElapsedSec = now.Sub(t.started).Seconds()
+
+			dt := now.Sub(t.lastAt).Seconds()
+			if dt >= 0.25 && p.Received >= t.lastByte {
+				instant := float64(p.Received-t.lastByte) / dt
+				if t.snap.SpeedBps <= 0 {
+					t.snap.SpeedBps = instant
+				} else {
+					t.snap.SpeedBps = t.snap.SpeedBps*0.65 + instant*0.35
+				}
+				t.lastAt = now
+				t.lastByte = p.Received
+			}
+		})
+
+		t.mu.Lock()
+		defer t.mu.Unlock()
+		t.snap.Done = true
+		t.snap.ElapsedSec = time.Since(t.started).Seconds()
+		if err != nil {
+			t.snap.Ok = false
+			t.snap.Cancelled = errors.Is(err, context.Canceled)
+			t.snap.Code = failCode(err)
+			t.snap.Error = err.Error()
+			_ = os.Remove(outPath)
+			return
+		}
+		if auth != nil {
+			_ = auth.SaveRegistration(client)
+		}
+		t.snap.Ok = true
+		t.snap.Stage = "done"
+		t.snap.FinalPath = finalPath
+	}()
+
+	return encodeC(jsonResponse{Ok: true, Data: taskId})
+}
+
+//export Appleseum_GetTransfer
+func Appleseum_GetTransfer(taskIdC *C.char) *C.char {
+	taskId := C.GoString(taskIdC)
+	engine.mu.Lock()
+	t, ok := engine.transfers[taskId]
+	engine.mu.Unlock()
+	if !ok {
+		return encodeC(jsonResponse{Ok: false, Code: "not_found", Error: "transfer not found"})
+	}
+
+	t.mu.Lock()
+	snap := t.snap
+	if !snap.Done {
+		snap.ElapsedSec = time.Since(t.started).Seconds()
+	}
+	t.mu.Unlock()
+
+	return encodeC(jsonResponse{Ok: true, Data: snap})
+}
+
+//export Appleseum_CancelTransfer
+func Appleseum_CancelTransfer(taskIdC *C.char) *C.char {
+	taskId := C.GoString(taskIdC)
+	engine.mu.Lock()
+	t, ok := engine.transfers[taskId]
+	engine.mu.Unlock()
+	if !ok {
+		return encodeC(jsonResponse{Ok: true})
+	}
+	t.mu.Lock()
+	cancelFn := t.cancel
+	t.mu.Unlock()
+	if cancelFn != nil {
+		cancelFn()
+	}
+	return encodeC(jsonResponse{Ok: true})
+}
+
 //export Appleseum_DownloadIPA
 func Appleseum_DownloadIPA(appId C.longlong, versionIdC, outPathC *C.char) *C.char {
 	engine.mu.Lock()
@@ -414,39 +701,39 @@ func Appleseum_DownloadIPA(appId C.longlong, versionIdC, outPathC *C.char) *C.ch
 
 //export Appleseum_InspectIPA
 func Appleseum_InspectIPA(pathC *C.char) *C.char {
-	path := C.GoString(pathC)
-	details, err := ipa.InspectDetails(path)
+	dto, err := buildDetailsDTO(C.GoString(pathC))
 	if err != nil {
 		return encodeC(jsonResponse{Ok: false, Code: "invalid_ipa", Error: err.Error()})
 	}
-	sha, size, err := sha256File(path)
+	return encodeC(jsonResponse{Ok: true, Data: dto})
+}
+
+//export Appleseum_RepackIPA
+func Appleseum_RepackIPA(srcPathC, dstPathC, optsJSON *C.char) *C.char {
+	src := C.GoString(srcPathC)
+	dst := C.GoString(dstPathC)
+
+	var opts repackOptionsDTO
+	if err := json.Unmarshal([]byte(C.GoString(optsJSON)), &opts); err != nil {
+		return encodeC(jsonResponse{Ok: false, Code: "invalid_options", Error: err.Error()})
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
+	defer cancel()
+
+	_, err := ipa.RepackIpa(ctx, src, dst, ipa.RepackOptions{
+		CleanMetadata:  opts.CleanMetadata,
+		RemoveSinfs:    opts.RemoveSinfs,
+		RemovePortable: opts.RemovePortable,
+		NormalizeZip:   opts.NormalizeZip,
+		AllowInPlace:   src == dst,
+	})
 	if err != nil {
-		return encodeC(jsonResponse{Ok: false, Code: "io_error", Error: err.Error()})
+		return encodeC(jsonResponse{Ok: false, Code: "repack_failed", Error: err.Error()})
 	}
-
-	name := details.Metadata.Name
-	if name == "" {
-		name = details.ItemName
-	}
-	if name == "" {
-		name = strings.TrimSuffix(filepath.Base(path), filepath.Ext(path))
-	}
-
-	dto := ipaDetailsDTO{
-		BundleId:         details.Metadata.Bundle,
-		DisplayName:      name,
-		Version:          details.Metadata.DisplayVersion,
-		Build:            details.Metadata.Version,
-		MinimumOs:        details.Metadata.MinimumOs,
-		VersionId:        details.Metadata.VersionId,
-		ArtistName:       details.ArtistName,
-		ItemId:           details.ItemId,
-		SizeBytes:        size,
-		Sha256:           sha,
-		MetadataPrivacy:  string(details.MetadataPrivacy),
-		PortableManifest: string(details.PortableManifest),
-		SinfCount:        len(details.Sinfs),
-		CryptId:          details.CodeSign.CryptId,
+	dto, err := buildDetailsDTO(dst)
+	if err != nil {
+		return encodeC(jsonResponse{Ok: false, Code: "invalid_ipa", Error: err.Error()})
 	}
 	return encodeC(jsonResponse{Ok: true, Data: dto})
 }
@@ -467,7 +754,11 @@ func Appleseum_UnbindIPA(srcPathC, dstPathC *C.char) *C.char {
 	if err != nil {
 		return encodeC(jsonResponse{Ok: false, Code: "repack_failed", Error: err.Error()})
 	}
-	return Appleseum_InspectIPA(dstPathC)
+	dto, err := buildDetailsDTO(dst)
+	if err != nil {
+		return encodeC(jsonResponse{Ok: false, Code: "invalid_ipa", Error: err.Error()})
+	}
+	return encodeC(jsonResponse{Ok: true, Data: dto})
 }
 
 //export Appleseum_FetchStoreIndex
@@ -544,6 +835,18 @@ func Appleseum_FetchStoreIndex(cacheDirC *C.char) *C.char {
 		categories[c.Id] = name
 	}
 
+	tags := map[string]string{}
+	for _, tg := range idx.Tags {
+		name := tg.Name["ru"]
+		if name == "" {
+			name = tg.Name["en"]
+		}
+		if name == "" {
+			name = tg.Id
+		}
+		tags[tg.Id] = name
+	}
+
 	products := map[string]string{}
 	for _, p := range idx.Products {
 		products[p.Id] = p.Name
@@ -555,15 +858,36 @@ func Appleseum_FetchStoreIndex(cacheDirC *C.char) *C.char {
 		if len(b.Versions) == 0 {
 			continue
 		}
-		latest := b.Versions[len(b.Versions)-1]
+		versions := make([]storeVersionDTO, 0, len(b.Versions))
+		for i := len(b.Versions) - 1; i >= 0; i-- {
+			v := b.Versions[i]
+			relPath := strings.TrimLeft(v.File.Path, "/")
+			dlURL := ""
+			if filesRoot != "" && relPath != "" {
+				dlURL = filesRoot + "/" + relPath
+			}
+			versions = append(versions, storeVersionDTO{
+				Version:     v.Version,
+				Build:       v.Build,
+				MinOs:       v.MinOs,
+				ReleasedAt:  v.ReleasedAt,
+				PublishedAt: v.PublishedAt,
+				CdHash:      v.CdHash,
+				SizeBytes:   v.File.Size,
+				Sha256:      v.File.Sha256,
+				DownloadUrl: dlURL,
+			})
+		}
+		latest := versions[0]
 		catName := ""
 		if len(b.Categories) > 0 {
 			catName = categories[b.Categories[0]]
 		}
-		relPath := strings.TrimLeft(latest.File.Path, "/")
-		dlURL := ""
-		if filesRoot != "" && relPath != "" {
-			dlURL = filesRoot + "/" + relPath
+		tagNames := make([]string, 0, len(b.Tags))
+		for _, tid := range b.Tags {
+			if label := tags[tid]; label != "" {
+				tagNames = append(tagNames, label)
+			}
 		}
 		out = append(out, storeAppDTO{
 			BundleId:      b.Id,
@@ -571,14 +895,18 @@ func Appleseum_FetchStoreIndex(cacheDirC *C.char) *C.char {
 			ProductName:   products[b.ProductId],
 			DeveloperName: b.DeveloperName,
 			AppStoreId:    b.AppStoreId,
+			Country:       b.Country,
 			Category:      catName,
+			Tags:          tagNames,
+			Icon:          b.Icon,
 			Version:       latest.Version,
 			Build:         latest.Build,
 			MinOs:         latest.MinOs,
-			SizeBytes:     latest.File.Size,
-			Sha256:        latest.File.Sha256,
-			DownloadUrl:   dlURL,
+			SizeBytes:     latest.SizeBytes,
+			Sha256:        latest.Sha256,
+			DownloadUrl:   latest.DownloadUrl,
 			ReleaseId:     idx.ReleaseId,
+			Versions:      versions,
 		})
 	}
 
@@ -587,6 +915,72 @@ func Appleseum_FetchStoreIndex(cacheDirC *C.char) *C.char {
 	})
 
 	return encodeC(jsonResponse{Ok: true, Data: out})
+}
+
+//export Appleseum_FetchStoreIcons
+func Appleseum_FetchStoreIcons(cacheDirC *C.char) *C.char {
+	cacheDir := C.GoString(cacheDirC)
+	iconsDir := filepath.Join(cacheDir, "icons")
+	if err := os.MkdirAll(iconsDir, 0o700); err != nil {
+		return encodeC(jsonResponse{Ok: false, Code: "io_error", Error: err.Error()})
+	}
+
+	zipPath := filepath.Join(cacheDir, "icons.zip")
+	httpClient := &http.Client{Timeout: 60 * time.Second}
+	req, _ := http.NewRequest(http.MethodGet, storeIconsArchiveURL, nil)
+	req.Header.Set("User-Agent", "Appleseum-StoreClient")
+
+	resp, err := httpClient.Do(req)
+	if err != nil {
+		return encodeC(jsonResponse{Ok: false, Code: "network_error", Error: err.Error()})
+	}
+	defer resp.Body.Close()
+
+	if resp.StatusCode != http.StatusOK {
+		return encodeC(jsonResponse{Ok: false, Code: "http_error", Error: fmt.Sprintf("HTTP %d from icons.zip", resp.StatusCode)})
+	}
+
+	tmp, err := os.Create(zipPath)
+	if err != nil {
+		return encodeC(jsonResponse{Ok: false, Code: "io_error", Error: err.Error()})
+	}
+	if _, err := io.Copy(tmp, io.LimitReader(resp.Body, 64*1024*1024)); err != nil {
+		tmp.Close()
+		return encodeC(jsonResponse{Ok: false, Code: "io_error", Error: err.Error()})
+	}
+	tmp.Close()
+
+	zr, err := zip.OpenReader(zipPath)
+	if err != nil {
+		return encodeC(jsonResponse{Ok: false, Code: "zip_error", Error: err.Error()})
+	}
+	defer zr.Close()
+
+	count := 0
+	for _, f := range zr.File {
+		if f.FileInfo().IsDir() {
+			continue
+		}
+		base := filepath.Base(f.Name)
+		if base == "" || base == "." || base == ".." {
+			continue
+		}
+		rc, err := f.Open()
+		if err != nil {
+			continue
+		}
+		dst := filepath.Join(iconsDir, base)
+		out, err := os.Create(dst)
+		if err != nil {
+			rc.Close()
+			continue
+		}
+		_, _ = io.Copy(out, io.LimitReader(rc, 2*1024*1024))
+		out.Close()
+		rc.Close()
+		count++
+	}
+	return encodeC(jsonResponse{Ok: true, Data: count})
 }
 
 func main() {}

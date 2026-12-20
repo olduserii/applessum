@@ -21,27 +21,27 @@ export interface CorePrinciple {
 export const CORE_PRINCIPLES: CorePrinciple[] = [
   {
     index: '01',
-    title: 'Настоящий вход applekit (GrandSlam SRP-6a + IDMS/ADI + uTLS)',
+    title: 'Живой загрузчик: МБ/с, ETA, прогресс, Отмена и Повтор',
     description:
-      'Вместо самописного URLSession-клиента приложение встраивает неизменённый Go-движок hyperion-cs/appleseum v1.2.1 через c-archive (libappleseum.a) с полной поддержкой SRP-6a 2048-bit, ADI provisioning, uTLS и 2FA.',
+      'Для Appleseum Store подключён URLSessionDownloadDelegate с реальными событиями байтов, EWMA-скоростью, оценкой времени, проверкой SHA-256 и таймаутами. Для Apple Account добавлен потоковый реестр задач в Go (StartDownloadIPA / GetTransfer / CancelTransfer).',
   },
   {
     index: '02',
-    title: 'Вся история покупок, включая удалённые приложения',
+    title: 'Настоящий вход applekit и история покупок с прогрессом',
     description:
-      'Вызов client.Catalog обращается к ph2.itunes.apple.com/settings и ph2.itunes.apple.com/purchaseHistory, проверяет платформу, помечает удалённые из App Store приложения (delisted: true) и загружает список прошлых версий.',
+      'Неизменённый Go-движок hyperion-cs/appleseum v1.2.1 (GrandSlam SRP-6a + ADI + uTLS + 2FA) и ph2.itunes.apple.com с обложками, фильтрами «Все / Удалённые / Активные», живым прогрессом синхронизации и выбором прошлых версий.',
   },
   {
     index: '03',
-    title: 'Реальный индекс hyperion-cs/appleseum-store (index.v2.zip)',
+    title: 'Appleseum Store v2: иконки icons.zip и все версии',
     description:
-      'Вместо выдуманного catalog.json движок загружает актуальный index.v2.zip из GitHub Releases, распаковывает index.v2.yaml, разбирает категории, продукты, версии и прямые ссылки на релизные .ipa.',
+      'Загружаются index.v2.zip (index.v2.yaml) и архив иконок icons.zip (2,4 МБ). У каждого приложения доступны все опубликованные версии, категории, поиск и встроенная полоса прогресса загрузки прямо в списке.',
   },
   {
     index: '04',
-    title: 'Нативный разбор и очистка .ipa через applekit/ipa',
+    title: 'Полный инспектор и перепаковка applekit/ipa',
     description:
-      'Импорт и скачивание используют оригинальные InspectDetails и RepackIpa (чтение MetadataPrivacy, PortableManifest, SINF, CryptId, SHA-256 и удаление iTunesMetadata.plist). Локальный сервер и itms-services:// полностью удалены.',
+      'Кнопка «Детали» открывает полный разбор: статус подписи, целостность, Team ID, сертификат, профиль, CryptID, SINF, AccountHint, SHA-256 и действия RepackIpa (очистка метаданных, нормализация ZIP, удаление SINF и Portable Manifest).',
   },
 ];
 
@@ -54,65 +54,65 @@ export const PORT_MAPPING: PortMappingRow[] = [
     targetFile: 'ios-engine/main.go',
   },
   {
+    component: 'Загрузка с Apple CDN',
+    originalLogic: 'client.Download(ctx, id, ver, out, progress)',
+    swiftNative: 'StartDownloadIPA + GetTransfer + CancelTransfer',
+    statusLabel: 'МБ/с · ETA · Отмена',
+    targetFile: 'Appleseum/Core/AppController.swift',
+  },
+  {
+    component: 'Загрузка из Appleseum Store',
+    originalLogic: 'index.v2.zip + icons.zip + SHA-256 check',
+    swiftNative: 'StoreDownloadManager (URLSessionDownloadDelegate)',
+    statusLabel: 'МБ/с · ETA · SHA-256',
+    targetFile: 'Appleseum/Core/StoreDownloadManager.swift',
+  },
+  {
     component: 'История покупок и удалённые',
-    originalLogic: 'ph2.itunes.apple.com (client.Catalog + Delisted)',
-    swiftNative: 'PurchasesView (Все / Удалённые) + выбор версий',
+    originalLogic: 'ph2.itunes.apple.com (client.Catalog progress)',
+    swiftNative: 'PurchasesView (Все / Удалённые / Активные) + иконки',
     statusLabel: '1-в-1 (Go core)',
     targetFile: 'Appleseum/Views/PurchasesView.swift',
   },
   {
     component: 'Каталог Appleseum Store',
-    originalLogic: 'appleseum-store releases/latest/download/index.v2.zip',
-    swiftNative: 'Appleseum_FetchStoreIndex → StoreView',
-    statusLabel: 'index.v2.yaml',
+    originalLogic: 'index.v2.yaml (все версии) + icons.zip',
+    swiftNative: 'StoreView + лист выбора всех версий + прогресс',
+    statusLabel: 'v2 + иконки',
     targetFile: 'Appleseum/Views/StoreView.swift',
   },
   {
-    component: 'Импорт, инспекция и очистка .ipa',
+    component: 'Инспектор и перепаковка .ipa',
     originalLogic: 'applekit/ipa.InspectDetails + RepackIpa',
-    swiftNative: 'Appleseum_InspectIPA / UnbindIPA + DownloadsView',
+    swiftNative: 'DownloadsView + лист «Инспектор IPA»',
     statusLabel: '1-в-1 (Go core)',
     targetFile: 'Appleseum/Views/DownloadsView.swift',
-  },
-  {
-    component: 'C ↔ Swift 6 мост',
-    originalLogic: 'C-archive экспорт libappleseum.a / libappleseum.h',
-    swiftNative: 'AppleseumCoreBridge + withMutableCString (strdup/free)',
-    statusLabel: 'Swift 6',
-    targetFile: 'Appleseum/Bridge/AppleseumCoreBridge.swift',
-  },
-  {
-    component: 'Автосборка .ipa в CI',
-    originalLogic: 'go build -buildmode=c-archive (GOOS=ios GOARCH=arm64)',
-    swiftNative: 'GitHub Actions (Go 1.27 + XcodeGen + xcodebuild)',
-    statusLabel: 'macos-latest',
-    targetFile: '.github/workflows/build-ipa.yml',
   },
 ];
 
 export const ENGINEERING_NOTES: EngineeringNote[] = [
   {
-    title: 'Почему раньше не было удалённых приложений и не работал вход',
-    summary: 'Прошлый вариант использовал упрощённый Swift-клиент и itunes.apple.com/search.',
+    title: 'Почему на скриншоте «МТС Банк» крутился бесконечный спиннер',
+    summary: 'Старая версия использовала URLSession.shared.download(from:) без делегата прогресса.',
     detail:
-      'Публичный iTunes Search никогда не возвращает удалённые из App Store приложения, а упрощённый POST-запрос без GrandSlam SRP-6a, ADI provisioning и uTLS отклонялся серверами Apple (ошибка Cocoa о неверном формате). Сейчас оба репозитория прочитаны напрямую с GitHub, и в приложение встраивается оригинальный Go-движок appleseum-v1.2.1.',
+      'Сама ссылка в index.v2.yaml (ru.mtsbank.mobbank.beta v1.3, 62 319 672 байт) отвечает HTTP 200. Но URLSession.shared.download(from:) не отдаёт промежуточные байты, скорость, ETA или статус ожидания — поэтому во время загрузки отображался только спиннер «Загрузка…». В новой сборке (2704) подключён StoreDownloadManager с реальной скоростью, процентами, таймером ожидания, таймаутами и отменой.',
   },
   {
-    title: 'Как устроена история покупок (включая delisted)',
-    summary: 'ph2.itunes.apple.com/settings + /purchaseHistory.',
+    title: 'Потоковый прогресс для Apple Account (StartDownloadIPA)',
+    summary: 'Раньше в client.Download передавался nil вместо callback.',
     detail:
-      'Оригинальный applekit запрашивает список лет владения, постранично скачивает историю покупок типа APP, определяет доступность в текущей витрине App Store и помечает удалённые приложения флагом delisted. Для любого такого приложения можно открыть лист «Версии» и скачать нужную сборку.',
+      'В ios-engine/main.go добавлен реестр активных задач с context.WithCancel и EWMA-расчётом скорости. Swift опрашивает Appleseum_GetTransfer каждые 250 мс и показывает этап (Подготовка лицензии / Загрузка с CDN Apple / Сборка IPA), скачанные мегабайты, скорость и оставшееся время.',
   },
   {
-    title: 'Настоящий формат appleseum-store (v2)',
-    summary: 'index.v2.zip → index.v2.yaml.',
+    title: 'Какие функции из appleseum v1.2.1 добавлены в эту сборку',
+    summary: 'Иконки icons.zip, все версии Store, прогресс покупок и полный инспектор IPA.',
     detail:
-      'Прежняя попытка читать catalog.json не соответствовала реальному репозиторию. Функция Appleseum_FetchStoreIndex скачивает официальный архив index.v2.zip, извлекает index.v2.yaml и собирает список приложений с категориями, минимальной версией iOS, SHA-256 и прямыми URL на GitHub Releases.',
+      'Добавлены загрузка архива icons.zip для StoreView, отображение всех версий каждого приложения в index.v2.yaml, обложки покупок через artworkUrl, полоса прогресса синхронизации ph2.itunes.apple.com, полный лист «Инспектор IPA» (подпись, Team ID, профиль, сертификат, CryptID, SINF, AccountHint) и все флаги RepackIpa.',
   },
   {
-    title: 'Сборка CGo для iOS (char* и mutability)',
-    summary: 'Автоматический учёт сигнатур CGo в Swift.',
+    title: 'Что намеренно НЕ переносилось по вашему запросу',
+    summary: 'Локальный HTTP/OTA-сервер и itms-services://.',
     detail:
-      'При компиляции go build -buildmode=c-archive CGo генерирует параметры char* (без const). В AppleseumCoreBridge.swift строки передаются через withMutableCString (strdup + defer free), что устраняет конфликт типов UnsafePointer/UnsafeMutablePointer при сборке на macos-latest.',
+      'В предыдущем запросе вы попросили убрать локальный сервер и установку по itms-services:// — эти модули (и зависимый от них QR-код/mDNS/iSH-режим) остаются полностью выключенными. Для экспорта используется нативный ShareLink.',
   },
 ];

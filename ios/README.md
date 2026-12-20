@@ -5,8 +5,9 @@
 ## Что именно работает 1-в-1
 
 - **Вход Apple Account**: настоящий GrandSlam SRP-6a 2048-bit + IDMS/ADI provisioning + uTLS Configurator + 2FA (`applekit.Authenticator.SignIn`), сохранение устройства в `apple-device.json` и сессии в Keychain.
-- **Список всех покупок и удалённых приложений**: настоящий `client.Catalog` (`ph2.itunes.apple.com/settings` + `ph2.itunes.apple.com/purchaseHistory` + проверка платформы + отметка `delisted: true`), плюс выбор прошлых версий (`client.Versions`).
-- **Настоящий каталог Appleseum Store**: загрузка `https://github.com/hyperion-cs/appleseum-store/releases/latest/download/index.v2.zip`, разбор `index.v2.yaml`, все категории, версии и прямые ссылки на релизные `.ipa`.
-- **Настоящий импорт и очистка .ipa**: `applekit/ipa.InspectDetails` (чтение `Info.plist`, `MetadataPrivacy`, `PortableManifest`, `Sinfs`, `CryptId`, SHA-256) и `applekit/ipa.RepackIpa` (`CleanMetadata: true, NormalizeZip: true`), переименование записей (v1.2.1), экспорт через `ShareLink`.
+- **История покупок и удалённых приложений**: `client.Catalog` (`ph2.itunes.apple.com/settings` + `/purchaseHistory`) с живым прогрессом синхронизации, обложками, фильтрами **Все / Удалённые / Активные** и выбором прошлых версий.
+- **Каталог Appleseum Store**: загрузка `index.v2.zip` (`index.v2.yaml`) и иконок `icons.zip`, все версии каждого приложения, поиск, категории и проверка SHA-256 после скачивания.
+- **Живой загрузчик с прогрессом**: полоса прогресса, скачано/всего МБ, реальная скорость (`МБ/с`), оценка оставшегося времени (ETA), таймер подключения, кнопки **Отменить** и **Повторить** как для Apple Account, так и для Appleseum Store.
+- **Полный инспектор и перепаковка IPA**: `applekit/ipa.InspectDetails` (подпись, Team ID, сертификат, профиль, CryptID, SINF, `AccountHint`, `MetadataPrivacy`, `PortableManifest`, SHA-256) и `applekit/ipa.RepackIpa` (очистка метаданных, нормализация ZIP, удаление SINF), переименование записей (v1.2.1), экспорт через `ShareLink`.
 
 Локальный сервер и `itms-services://` полностью убраны.

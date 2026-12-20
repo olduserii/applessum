@@ -1,9 +1,11 @@
 import SwiftUI
+import UIKit
 
 struct StoreView: View {
     @Bindable var controller: AppController
     @State private var query = ""
     @State private var selectedCategory = "Все"
+    @State private var versionPickerApp: StoreCatalogApp?
 
     private var categories: [String] {
         let unique = Set(controller.storeApps.map(\.category).filter { !$0.isEmpty })
@@ -27,7 +29,7 @@ struct StoreView: View {
     var body: some View {
         NavigationStack {
             List {
-                if !categories.isEmpty && categories.count > 1 {
+                if categories.count > 1 {
                     Section {
                         Picker("Категория", selection: $selectedCategory) {
                             ForEach(categories, id: \.self) { cat in
@@ -52,24 +54,7 @@ struct StoreView: View {
                 } else {
                     Section("Appleseum Store · \(filteredApps.count)") {
                         ForEach(filteredApps) { app in
-                            HStack(spacing: 12) {
-                                VStack(alignment: .leading, spacing: 3) {
-                                    Text(app.name).font(.headline)
-                                    Text("\(app.developerName) · v\(app.version) · iOS \(app.minOs)+ · \(app.formattedSize)")
-                                        .font(.caption)
-                                        .foregroundStyle(.secondary)
-                                    Text(app.bundleId)
-                                        .font(.caption2.monospaced())
-                                        .foregroundStyle(.secondary)
-                                }
-                                Spacer()
-                                Button("Скачать") {
-                                    Task { await controller.downloadFromStore(app) }
-                                }
-                                .buttonStyle(.borderedProminent)
-                                .controlSize(.small)
-                            }
-                            .padding(.vertical, 4)
+                            storeRow(app)
                         }
                     }
                 }
@@ -79,6 +64,122 @@ struct StoreView: View {
             .refreshable {
                 await controller.refreshStoreIndex()
             }
+            .sheet(item: $versionPickerApp) { app in
+                NavigationStack {
+                    List {
+                        ForEach(app.versions) { ver in
+                            HStack {
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text("v\(ver.version) (\(ver.build))")
+                                        .font(.subheadline.weight(.semibold))
+                                    Text("iOS \(ver.minOs)+ · \(ver.formattedSize)\(ver.shortReleasedAt.isEmpty ? "" : " · \(ver.shortReleasedAt)")")
+                                        .font(.caption)
+                                        .foregroundStyle(.secondary)
+                                }
+                                Spacer()
+                                Button("Скачать") {
+                                    versionPickerApp = nil
+                                    controller.downloadFromStore(app, version: ver)
+                                }
+                                .buttonStyle(.borderedProminent)
+                                .controlSize(.small)
+                            }
+                        }
+                    }
+                    .navigationTitle(app.name)
+                    .toolbar {
+                        ToolbarItem(placement: .cancellationAction) {
+                            Button("Закрыть") { versionPickerApp = nil }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func storeRow(_ app: StoreCatalogApp) -> some View {
+        let active = controller.activeArchive(forBundleId: app.bundleId)
+
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 12) {
+                storeIcon(app)
+
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(app.name).font(.headline)
+                    Text("\(app.developerName) · v\(app.version) · iOS \(app.minOs)+ · \(app.formattedSize)")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                    Text(app.bundleId)
+                        .font(.caption2.monospaced())
+                        .foregroundStyle(.secondary)
+                }
+                Spacer()
+            }
+
+            if let active {
+                VStack(alignment: .leading, spacing: 4) {
+                    if let frac = active.progressFraction {
+                        ProgressView(value: frac)
+                    } else {
+                        ProgressView()
+                    }
+                    HStack {
+                        Text(
+                            active.receivedBytes > 0
+                                ? "\(active.formattedReceived) / \(active.formattedTotal) · \(active.formattedSpeed)"
+                                : "\(active.stageLabel) (\(Int(active.elapsedSec)) с)"
+                        )
+                        .font(.caption2.monospacedDigit())
+                        .foregroundStyle(.secondary)
+                        Spacer()
+                        Button("Отмена", role: .destructive) {
+                            controller.cancelDownload(id: active.id)
+                        }
+                        .font(.caption.weight(.medium))
+                        .buttonStyle(.borderless)
+                    }
+                }
+            } else {
+                HStack(spacing: 8) {
+                    Button("Скачать") {
+                        controller.downloadFromStore(app)
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .controlSize(.small)
+
+                    if app.versions.count > 1 {
+                        Button("Версии (\(app.versions.count))") {
+                            versionPickerApp = app
+                        }
+                        .buttonStyle(.bordered)
+                        .controlSize(.small)
+                    }
+                }
+            }
+        }
+        .padding(.vertical, 4)
+    }
+
+    @ViewBuilder
+    private func storeIcon(_ app: StoreCatalogApp) -> some View {
+        let _ = controller.storeIconsReady
+        if let url = controller.iconFileURL(for: app.icon),
+           let uiImage = UIImage(contentsOfFile: url.path) {
+            Image(uiImage: uiImage)
+                .resizable()
+                .scaledToFill()
+                .frame(width: 48, height: 48)
+                .clipShape(RoundedRectangle(cornerRadius: 11))
+        } else {
+            RoundedRectangle(cornerRadius: 11)
+                .fill(Color.secondary.opacity(0.18))
+                .frame(width: 48, height: 48)
+                .overlay(
+                    Text(String(app.name.prefix(1)).uppercased())
+                        .font(.headline)
+                        .foregroundStyle(.secondary)
+                )
         }
     }
 }

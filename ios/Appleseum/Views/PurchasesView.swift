@@ -4,6 +4,7 @@ struct PurchasesView: View {
     enum Filter: String, CaseIterable, Identifiable {
         case all = "Все"
         case delisted = "Удалённые"
+        case active = "Активные"
         var id: String { rawValue }
     }
 
@@ -18,6 +19,7 @@ struct PurchasesView: View {
     private var visibleApps: [AccountPurchase] {
         controller.purchases.filter { app in
             if filter == .delisted && !app.delisted { return false }
+            if filter == .active && app.delisted { return false }
             if !query.isEmpty && !app.name.localizedCaseInsensitiveContains(query) && !String(app.id).contains(query) {
                 return false
             }
@@ -45,7 +47,17 @@ struct PurchasesView: View {
                     }
 
                     if controller.isPurchasesLoading && controller.purchases.isEmpty {
-                        ProgressView("Загрузка истории покупок с ph2.itunes.apple.com…")
+                        Section {
+                            VStack(alignment: .leading, spacing: 8) {
+                                Text("Загрузка истории покупок (ph2.itunes.apple.com)…")
+                                    .font(.subheadline)
+                                ProgressView(value: min(1.0, max(0.02, controller.purchasesProgress)))
+                                Text("\(Int((controller.purchasesProgress * 100).rounded()))%")
+                                    .font(.caption.monospacedDigit())
+                                    .foregroundStyle(.secondary)
+                            }
+                            .padding(.vertical, 6)
+                        }
                     } else if let err = controller.purchasesError {
                         Text(err)
                             .font(.footnote)
@@ -59,47 +71,7 @@ struct PurchasesView: View {
                     } else {
                         Section("Найдено: \(visibleApps.count)") {
                             ForEach(visibleApps) { app in
-                                VStack(alignment: .leading, spacing: 6) {
-                                    HStack(alignment: .top) {
-                                        VStack(alignment: .leading, spacing: 2) {
-                                            Text(app.name)
-                                                .font(.headline)
-                                            Text(
-                                                "ID \(app.id) · \(app.formattedSize)\(app.delisted ? " · удалено из App Store" : "")"
-                                            )
-                                            .font(.caption)
-                                            .foregroundStyle(app.delisted ? .orange : .secondary)
-                                        }
-                                        Spacer()
-                                    }
-
-                                    HStack(spacing: 8) {
-                                        Button("Скачать IPA") {
-                                            Task { await controller.downloadPurchase(app) }
-                                        }
-                                        .buttonStyle(.borderedProminent)
-                                        .controlSize(.small)
-
-                                        Button("Версии") {
-                                            versionPickerApp = app
-                                            loadedVersions = []
-                                            versionError = nil
-                                            isLoadingVersions = true
-                                            Task {
-                                                do {
-                                                    let res = try await controller.listVersions(appId: app.id)
-                                                    loadedVersions = res.ids.reversed()
-                                                } catch {
-                                                    versionError = error.localizedDescription
-                                                }
-                                                isLoadingVersions = false
-                                            }
-                                        }
-                                        .buttonStyle(.bordered)
-                                        .controlSize(.small)
-                                    }
-                                }
-                                .padding(.vertical, 4)
+                                purchaseRow(app)
                             }
                         }
                     }
@@ -117,6 +89,8 @@ struct PurchasesView: View {
                             ProgressView("Загрузка версий…")
                         } else if let err = versionError {
                             Text(err).font(.footnote).foregroundStyle(.red)
+                        } else if loadedVersions.isEmpty {
+                            Text("Список версий пуст.").foregroundStyle(.secondary)
                         } else {
                             ForEach(loadedVersions, id: \.self) { vid in
                                 HStack {
@@ -141,5 +115,98 @@ struct PurchasesView: View {
                 }
             }
         }
+    }
+
+    @ViewBuilder
+    private func purchaseRow(_ app: AccountPurchase) -> some View {
+        let active = controller.activeArchive(forAppId: app.id)
+
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(alignment: .top, spacing: 12) {
+                if let iconURL = URL(string: app.artworkUrl), !app.artworkUrl.isEmpty {
+                    AsyncImage(url: iconURL) { img in
+                        img.resizable().scaledToFill()
+                    } placeholder: {
+                        RoundedRectangle(cornerRadius: 11)
+                            .fill(Color.secondary.opacity(0.18))
+                    }
+                    .frame(width: 48, height: 48)
+                    .clipShape(RoundedRectangle(cornerRadius: 11))
+                } else {
+                    RoundedRectangle(cornerRadius: 11)
+                        .fill(Color.secondary.opacity(0.18))
+                        .frame(width: 48, height: 48)
+                        .overlay(Image(systemName: "app").foregroundStyle(.secondary))
+                }
+
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(app.name)
+                        .font(.headline)
+                    Text(
+                        "ID \(app.id) · \(app.formattedSize)\(app.shortDate.isEmpty ? "" : " · \(app.shortDate)")"
+                    )
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    if app.delisted {
+                        Text("Удалено из App Store")
+                            .font(.caption2.weight(.semibold))
+                            .foregroundStyle(.orange)
+                    }
+                }
+                Spacer()
+            }
+
+            if let active {
+                VStack(alignment: .leading, spacing: 4) {
+                    if let frac = active.progressFraction {
+                        ProgressView(value: frac)
+                    } else {
+                        ProgressView()
+                    }
+                    HStack {
+                        Text(
+                            active.receivedBytes > 0
+                                ? "\(active.formattedReceived) / \(active.formattedTotal) · \(active.formattedSpeed)"
+                                : "\(active.stageLabel) (\(Int(active.elapsedSec)) с)"
+                        )
+                        .font(.caption2.monospacedDigit())
+                        .foregroundStyle(.secondary)
+                        Spacer()
+                        Button("Отмена", role: .destructive) {
+                            controller.cancelDownload(id: active.id)
+                        }
+                        .font(.caption.weight(.medium))
+                        .buttonStyle(.borderless)
+                    }
+                }
+            } else {
+                HStack(spacing: 8) {
+                    Button("Скачать IPA") {
+                        Task { await controller.downloadPurchase(app) }
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .controlSize(.small)
+
+                    Button("Версии") {
+                        versionPickerApp = app
+                        loadedVersions = []
+                        versionError = nil
+                        isLoadingVersions = true
+                        Task {
+                            do {
+                                let res = try await controller.listVersions(appId: app.id)
+                                loadedVersions = res.ids.reversed()
+                            } catch {
+                                versionError = error.localizedDescription
+                            }
+                            isLoadingVersions = false
+                        }
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+                }
+            }
+        }
+        .padding(.vertical, 4)
     }
 }

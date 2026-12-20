@@ -91,9 +91,7 @@ export function OverviewSection({
         <div className="mt-8 pt-6 border-t border-[#E2E8F0] flex flex-col sm:flex-row sm:items-start gap-3">
           <ShieldCheck className="w-5 h-5 text-[#0066CC] shrink-0 mt-0.5" />
           <p className="text-xs sm:text-[13px] leading-relaxed text-[#475569]">
-            <strong className="font-semibold text-[#0F172A]">Полный разбор обоих репозиториев:</strong> исходники{' '}
-            <span className="font-mono text-[12px]">hyperion-cs/appleseum</span> (<span className="font-mono text-[12px]">appleseum-v1.2.1</span>) и{' '}
-            <span className="font-mono text-[12px]">hyperion-cs/appleseum-store</span> проверены напрямую. Вместо переписывания криптографии SRP-6a/ADI/uTLS на Swift в сборку автоматически компилируется оригинальный Go-пакет <span className="font-mono text-[12px]">applekit</span>.
+            <strong className="font-semibold text-[#0F172A]">Исправление экрана загрузки со скриншота («МТС Банк»):</strong> ссылка из <span className="font-mono text-[12px]">index.v2.yaml</span> рабочая (HTTP 200, 62,3 МБ), но старый <span className="font-mono text-[12px]">URLSession.shared.download</span> не показывал прогресс, скорость и не давал отменить. В сборке <strong>2704</strong> добавлены живой <span className="font-mono text-[12px]">StoreDownloadManager</span> и потоковый <span className="font-mono text-[12px]">StartDownloadIPA</span> с <span className="font-mono text-[12px]">МБ/с</span>, ETA, таймером подключения, отменой, повтором и проверкой SHA-256.
           </p>
         </div>
       </section>
@@ -104,7 +102,7 @@ export function OverviewSection({
           <h2 className="text-lg font-semibold text-[#0F172A]">
             Что теперь портировано 1-в-1
           </h2>
-          <span className="text-xs text-[#64748B] whitespace-nowrap">Версия сборки 2703</span>
+          <span className="text-xs text-[#64748B] whitespace-nowrap">Версия сборки 2704</span>
         </div>
 
         <div className="grid grid-cols-1 md:grid-cols-2 gap-4">

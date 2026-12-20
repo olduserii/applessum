@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import {
   Archive,
   Check,
@@ -18,7 +18,7 @@ import {
 import { AppIconMark } from './AppIconMark';
 
 type SimTab = 'purchases' | 'store' | 'account' | 'files';
-type PurchaseFilter = 'all' | 'delisted';
+type PurchaseFilter = 'all' | 'delisted' | 'active';
 
 interface DemoPurchase {
   id: number;
@@ -46,6 +46,10 @@ interface SimArchive {
   version: string;
   minOS: string;
   size: string;
+  totalMB: number;
+  receivedMB: number;
+  speedMBs: number;
+  downloading: boolean;
   source: string;
   metadataPrivacy: 'account' | 'catalog' | 'absent';
   portableManifest: 'valid' | 'absent';
@@ -91,13 +95,13 @@ const DEMO_PURCHASES: DemoPurchase[] = [
 
 const DEMO_STORE_APPS: DemoStoreApp[] = [
   {
-    bundleId: 'com.rileytestut.Delta',
-    name: 'Delta Emulator',
-    developer: 'Testut Tech',
-    category: 'Игры',
-    version: '1.6.2',
-    minOs: '14.0',
-    size: '112,3 МБ',
+    bundleId: 'ru.mtsbank.mobbank.beta',
+    name: 'МТС Банк',
+    developer: 'MTS-BANK PAO',
+    category: 'Банки',
+    version: '1.3',
+    minOs: '9.0',
+    size: '62,3 МБ',
   },
   {
     bundleId: 'org.videolan.vlc-ios',
@@ -124,7 +128,7 @@ interface IOSSimulatorProps {
 }
 
 export function IOSSimulator({ onNotify }: IOSSimulatorProps) {
-  const [tab, setTab] = useState<SimTab>('purchases');
+  const [tab, setTab] = useState<SimTab>('files');
   const [purchaseFilter, setPurchaseFilter] = useState<PurchaseFilter>('all');
   const [purchaseQuery, setPurchaseQuery] = useState('');
   const [versionApp, setVersionApp] = useState<DemoPurchase | null>(null);
@@ -144,18 +148,22 @@ export function IOSSimulator({ onNotify }: IOSSimulatorProps) {
 
   const [archives, setArchives] = useState<SimArchive[]>([
     {
-      id: 'a1b2c3d4',
-      displayName: 'Apollo for Reddit',
-      bundleId: 'com.christianselig.Apollo',
-      version: '1.15.11',
-      minOS: '13.0',
-      size: '46,8 МБ',
-      source: 'Покупки (удалено)',
+      id: 'mts-live',
+      displayName: 'МТС Банк',
+      bundleId: 'ru.mtsbank.mobbank.beta',
+      version: '1.3',
+      minOS: '9.0',
+      size: '62,3 МБ',
+      totalMB: 62.3,
+      receivedMB: 21.8,
+      speedMBs: 4.2,
+      downloading: true,
+      source: 'Appleseum Store',
       metadataPrivacy: 'absent',
       portableManifest: 'valid',
       sinfCount: 1,
       cryptId: 1,
-      shaShort: '9f4a21c8e7b03d12',
+      shaShort: '9d1e7e3599c362b8',
     },
     {
       id: 'e5f6a7b8',
@@ -164,6 +172,10 @@ export function IOSSimulator({ onNotify }: IOSSimulatorProps) {
       version: '4.2.1',
       minOS: '14.0',
       size: '27,6 МБ',
+      totalMB: 27.6,
+      receivedMB: 27.6,
+      speedMBs: 0,
+      downloading: false,
       source: 'Импорт .ipa',
       metadataPrivacy: 'account',
       portableManifest: 'absent',
@@ -174,15 +186,38 @@ export function IOSSimulator({ onNotify }: IOSSimulatorProps) {
   ]);
 
   const [logs, setLogs] = useState<string[]>([
+    'StoreDownloadManager: HTTP 200 (62 319 672 байт) · 4,2 МБ/с',
     'Appleseum_Init(dataDir) → ok (applekit v1.2.1)',
-    'Appleseum_ListCatalog() → ph2.itunes.apple.com/settings + /purchaseHistory',
-    'Appleseum_FetchStoreIndex() → index.v2.zip → index.v2.yaml',
+    'Appleseum_FetchStoreIndex() → index.v2.zip + icons.zip',
   ]);
+
+  useEffect(() => {
+    const hasActive = archives.some((a) => a.downloading);
+    if (!hasActive) return;
+    const timer = window.setInterval(() => {
+      setArchives((prev) =>
+        prev.map((a) => {
+          if (!a.downloading) return a;
+          const speed = 3.6 + (Math.random() * 1.4 - 0.5);
+          const next = Math.min(a.totalMB, a.receivedMB + speed * 0.4);
+          const done = next >= a.totalMB;
+          return {
+            ...a,
+            receivedMB: next,
+            speedMBs: done ? 0 : speed,
+            downloading: !done,
+          };
+        })
+      );
+    }, 400);
+    return () => window.clearInterval(timer);
+  }, [archives]);
 
   const visiblePurchases = useMemo(() => {
     const q = purchaseQuery.trim().toLowerCase();
     return DEMO_PURCHASES.filter((app) => {
       if (purchaseFilter === 'delisted' && !app.delisted) return false;
+      if (purchaseFilter === 'active' && app.delisted) return false;
       if (q && !app.name.toLowerCase().includes(q) && !String(app.id).includes(q)) return false;
       return true;
     });
@@ -208,6 +243,7 @@ export function IOSSimulator({ onNotify }: IOSSimulatorProps) {
 
   const simulatePurchaseDownload = (app: DemoPurchase, versionId?: string) => {
     const id = Math.random().toString(16).slice(2, 10);
+    const totalMB = parseFloat(app.size.replace(',', '.')) || 40;
     setArchives((prev) => [
       {
         id,
@@ -216,6 +252,10 @@ export function IOSSimulator({ onNotify }: IOSSimulatorProps) {
         version: versionId || 'latest',
         minOS: '14.0',
         size: app.size,
+        totalMB,
+        receivedMB: 0.8,
+        speedMBs: 3.9,
+        downloading: true,
         source: app.delisted ? 'Покупки (удалено)' : 'Покупки Apple',
         metadataPrivacy: 'account',
         portableManifest: 'absent',
@@ -226,15 +266,16 @@ export function IOSSimulator({ onNotify }: IOSSimulatorProps) {
       ...prev,
     ]);
     pushLog(
-      `Appleseum_DownloadIPA(${app.id}, "${versionId ?? ''}") → InspectDetails ok`
+      `Appleseum_StartDownloadIPA("${id}", ${app.id}, "${versionId ?? ''}") → streaming`
     );
     setVersionApp(null);
     setTab('files');
-    onNotify(`Пакет «${app.name}» добавлен во вкладку «Файлы IPA»`);
+    onNotify(`Загрузка «${app.name}» начата`);
   };
 
   const simulateStoreDownload = (app: DemoStoreApp) => {
     const id = Math.random().toString(16).slice(2, 10);
+    const totalMB = parseFloat(app.size.replace(',', '.')) || 50;
     setArchives((prev) => [
       {
         id,
@@ -243,6 +284,10 @@ export function IOSSimulator({ onNotify }: IOSSimulatorProps) {
         version: app.version,
         minOS: app.minOs,
         size: app.size,
+        totalMB,
+        receivedMB: 0.9,
+        speedMBs: 4.3,
+        downloading: true,
         source: 'Appleseum Store',
         metadataPrivacy: 'absent',
         portableManifest: 'valid',
@@ -252,9 +297,9 @@ export function IOSSimulator({ onNotify }: IOSSimulatorProps) {
       },
       ...prev,
     ]);
-    pushLog(`index.v2.yaml download ${app.bundleId} v${app.version} → InspectDetails ok`);
+    pushLog(`StoreDownloadManager start ${app.bundleId} v${app.version} → URLSessionDownloadDelegate`);
     setTab('files');
-    onNotify(`«${app.name}» загружен из превью appleseum-store`);
+    onNotify(`Загрузка «${app.name}» начата`);
   };
 
   const simulateImport = () => {
@@ -267,6 +312,10 @@ export function IOSSimulator({ onNotify }: IOSSimulatorProps) {
         version: '2.3.0',
         minOS: '15.0',
         size: '34,8 МБ',
+        totalMB: 34.8,
+        receivedMB: 34.8,
+        speedMBs: 0,
+        downloading: false,
         source: 'Импорт .ipa',
         metadataPrivacy: cleanOnImport ? 'absent' : 'account',
         portableManifest: 'absent',
@@ -333,11 +382,11 @@ export function IOSSimulator({ onNotify }: IOSSimulatorProps) {
             <div className="flex-1 overflow-y-auto px-4 py-4 space-y-3">
               {tab === 'purchases' && (
                 <>
-                  <div className="grid grid-cols-2 gap-1 p-1 bg-[#1C1C1E] rounded-xl border border-white/10">
+                  <div className="grid grid-cols-3 gap-1 p-1 bg-[#1C1C1E] rounded-xl border border-white/10">
                     <button
                       type="button"
                       onClick={() => setPurchaseFilter('all')}
-                      className={`py-1.5 text-xs font-medium rounded-lg cursor-pointer ${
+                      className={`py-1.5 text-[11px] font-medium rounded-lg cursor-pointer ${
                         purchaseFilter === 'all' ? 'bg-[#3A3A3C] text-white' : 'text-[#94A3B8]'
                       }`}
                     >
@@ -346,11 +395,20 @@ export function IOSSimulator({ onNotify }: IOSSimulatorProps) {
                     <button
                       type="button"
                       onClick={() => setPurchaseFilter('delisted')}
-                      className={`py-1.5 text-xs font-medium rounded-lg cursor-pointer ${
+                      className={`py-1.5 text-[11px] font-medium rounded-lg cursor-pointer ${
                         purchaseFilter === 'delisted' ? 'bg-[#3A3A3C] text-white' : 'text-[#94A3B8]'
                       }`}
                     >
                       Удалённые ({DEMO_PURCHASES.filter((a) => a.delisted).length})
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setPurchaseFilter('active')}
+                      className={`py-1.5 text-[11px] font-medium rounded-lg cursor-pointer ${
+                        purchaseFilter === 'active' ? 'bg-[#3A3A3C] text-white' : 'text-[#94A3B8]'
+                      }`}
+                    >
+                      Активные ({DEMO_PURCHASES.filter((a) => !a.delisted).length})
                     </button>
                   </div>
 
@@ -618,31 +676,62 @@ export function IOSSimulator({ onNotify }: IOSSimulatorProps) {
                           </div>
                         )}
 
-                        <div className="text-[10px] text-[#94A3B8] font-mono leading-relaxed">
-                          Metadata: {a.metadataPrivacy} · Portable: {a.portableManifest} · SINF: {a.sinfCount} · cryptId: {a.cryptId}
-                          <br />
-                          SHA-256: {a.shaShort}…
-                        </div>
+                        {a.downloading ? (
+                          <div className="space-y-2">
+                            <div className="w-full h-1.5 bg-white/10 rounded-full overflow-hidden">
+                              <div
+                                className="h-full bg-[#0A84FF] transition-all duration-300"
+                                style={{ width: `${Math.min(100, Math.round((a.receivedMB / Math.max(0.1, a.totalMB)) * 100))}%` }}
+                              />
+                            </div>
+                            <div className="flex items-center justify-between gap-2">
+                              <div className="text-[10px] text-[#94A3B8] font-mono tabular-nums leading-snug">
+                                {Math.round((a.receivedMB / Math.max(0.1, a.totalMB)) * 100)}% · {a.receivedMB.toFixed(1)} / {a.totalMB.toFixed(1)} МБ · {a.speedMBs.toFixed(1)} МБ/с
+                                {a.speedMBs > 0 && ` · ~${Math.max(1, Math.round((a.totalMB - a.receivedMB) / a.speedMBs))} с`}
+                              </div>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setArchives((prev) =>
+                                    prev.map((x) => (x.id === a.id ? { ...x, downloading: false, speedMBs: 0 } : x))
+                                  );
+                                  pushLog(`CancelTransfer(${a.id}) → остановлено`);
+                                }}
+                                className="px-2 py-1 text-[10px] font-medium text-[#FF453A] bg-white/10 rounded-md cursor-pointer shrink-0"
+                              >
+                                Отменить
+                              </button>
+                            </div>
+                          </div>
+                        ) : (
+                          <>
+                            <div className="text-[10px] text-[#94A3B8] font-mono leading-relaxed">
+                              Metadata: {a.metadataPrivacy} · Portable: {a.portableManifest} · SINF: {a.sinfCount} · cryptId: {a.cryptId}
+                              <br />
+                              SHA-256: {a.shaShort}…
+                            </div>
 
-                        <div className="flex items-center gap-2 pt-0.5">
-                          <button
-                            type="button"
-                            onClick={() => onNotify(`ShareLink: ${a.displayName}.ipa`)}
-                            className="flex-1 inline-flex items-center justify-center gap-1.5 py-1.5 text-[11px] font-semibold bg-[#0A84FF] text-white rounded-lg cursor-pointer"
-                          >
-                            <Share2 className="w-3.5 h-3.5" />
-                            <span>Экспорт .ipa</span>
-                          </button>
-                          {a.metadataPrivacy === 'account' && (
-                            <button
-                              type="button"
-                              onClick={() => cleanMetadata(a.id)}
-                              className="px-2.5 py-1.5 text-[11px] font-medium bg-[#3A3A3C] text-white rounded-lg cursor-pointer whitespace-nowrap"
-                            >
-                              Очистить
-                            </button>
-                          )}
-                        </div>
+                            <div className="flex items-center gap-2 pt-0.5">
+                              <button
+                                type="button"
+                                onClick={() => onNotify(`ShareLink: ${a.displayName}.ipa`)}
+                                className="flex-1 inline-flex items-center justify-center gap-1.5 py-1.5 text-[11px] font-semibold bg-[#0A84FF] text-white rounded-lg cursor-pointer"
+                              >
+                                <Share2 className="w-3.5 h-3.5" />
+                                <span>Экспорт .ipa</span>
+                              </button>
+                              {a.metadataPrivacy === 'account' && (
+                                <button
+                                  type="button"
+                                  onClick={() => cleanMetadata(a.id)}
+                                  className="px-2.5 py-1.5 text-[11px] font-medium bg-[#3A3A3C] text-white rounded-lg cursor-pointer whitespace-nowrap"
+                                >
+                                  Очистить
+                                </button>
+                              )}
+                            </div>
+                          </>
+                        )}
                       </div>
                     ))}
                   </div>

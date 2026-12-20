@@ -5,23 +5,7 @@ struct EngineEnvelope<T: Decodable>: Decodable {
     let code: String?
     let error: String?
     let data: T?
-    let session: Data?
-
-    enum CodingKeys: String, CodingKey {
-        case ok, code, error, data, session
-    }
-
-    init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        self.ok = try c.decode(Bool.self, forKey: .ok)
-        self.code = try c.decodeIfPresent(String.self, forKey: .code)
-        self.error = try c.decodeIfPresent(String.self, forKey: .error)
-        self.data = try c.decodeIfPresent(T.self, forKey: .data)
-        self.session = nil
-    }
 }
-
-struct EmptyPayload: Decodable {}
 
 struct AppleAccountInfo: Codable, Sendable {
     let Email: String
@@ -42,11 +26,66 @@ struct AccountPurchase: Identifiable, Codable, Hashable, Sendable {
         guard let size, size > 0 else { return "—" }
         return ByteCountFormatter.string(fromByteCount: size, countStyle: .file)
     }
+
+    var shortDate: String {
+        guard purchasedAt.count >= 10 else { return purchasedAt }
+        return String(purchasedAt.prefix(10))
+    }
+}
+
+struct CatalogProgressDTO: Codable, Sendable {
+    let loading: Bool
+    let progress: Double
 }
 
 struct VersionListResult: Codable, Sendable {
     let ids: [String]
     let latest: String
+}
+
+struct TransferSnapshot: Codable, Sendable {
+    let taskId: String
+    let stage: String
+    let received: Int64
+    let total: Int64
+    let speedBps: Double
+    let elapsedSec: Double
+    let done: Bool
+    let ok: Bool
+    let cancelled: Bool
+    let code: String?
+    let error: String?
+    let finalPath: String?
+}
+
+struct RepackOptionsDTO: Codable, Sendable {
+    let cleanMetadata: Bool
+    let removeSinfs: Bool
+    let removePortable: Bool
+    let normalizeZip: Bool
+}
+
+struct StoreVersionInfo: Identifiable, Codable, Hashable, Sendable {
+    var id: String { "\(version)#\(build)" }
+    let version: String
+    let build: String
+    let minOs: String
+    let releasedAt: String
+    let publishedAt: String
+    let cdHash: String
+    let sizeBytes: UInt64
+    let sha256: String
+    let downloadUrl: String
+
+    var formattedSize: String {
+        guard sizeBytes > 0 else { return "—" }
+        return ByteCountFormatter.string(fromByteCount: Int64(sizeBytes), countStyle: .file)
+    }
+
+    var shortReleasedAt: String {
+        guard releasedAt.count >= 10 else { return releasedAt }
+        return String(releasedAt.prefix(10))
+    }
 }
 
 struct StoreCatalogApp: Identifiable, Codable, Hashable, Sendable {
@@ -56,7 +95,10 @@ struct StoreCatalogApp: Identifiable, Codable, Hashable, Sendable {
     let productName: String
     let developerName: String
     let appStoreId: UInt64
+    let country: String
     let category: String
+    let tags: [String]
+    let icon: String
     let version: String
     let build: String
     let minOs: String
@@ -64,6 +106,7 @@ struct StoreCatalogApp: Identifiable, Codable, Hashable, Sendable {
     let sha256: String
     let downloadUrl: String
     let releaseId: String
+    let versions: [StoreVersionInfo]
 
     var formattedSize: String {
         guard sizeBytes > 0 else { return "—" }
@@ -78,14 +121,31 @@ struct IPADetails: Codable, Sendable {
     let build: String
     let minimumOs: String
     let versionId: String
+    let releasedAt: String
     let artistName: String
+    let artistId: Int64
     let itemId: Int64
     let sizeBytes: Int64
     let sha256: String
     let metadataPrivacy: String
+    let accountHint: String
     let portableManifest: String
+    let portableRecipeCount: Int
+    let manifestReplicationCount: Int
+    let needsZipNormalization: Bool
     let sinfCount: Int
     let cryptId: Int
+    let codeSignStatus: String
+    let codeSignIntegrity: String
+    let codeSignSigner: String
+    let codeSignTeamId: String
+    let hasCodeResources: Bool
+    let hasProvisioningProfile: Bool
+    let profileType: String
+    let profileExpiresAt: String
+    let profileExpired: Bool
+    let certExpiresAt: String
+    let certExpired: Bool
 }
 
 enum PackageState: String, Codable, Sendable {
@@ -93,6 +153,7 @@ enum PackageState: String, Codable, Sendable {
     case processing
     case ready
     case failed
+    case cancelled
 }
 
 struct IPAArchiveRecord: Identifiable, Codable, Equatable, Sendable {
@@ -103,20 +164,79 @@ struct IPAArchiveRecord: Identifiable, Codable, Equatable, Sendable {
     var version: String
     var build: String
     var minimumOs: String
+    var versionId: String
+    var releasedAt: String
+    var artistName: String
     let sourceLabel: String
+    var sourceAppId: Int64?
+    var sourceVersionId: String?
+    var sourceDownloadUrl: String?
+    var expectedSha256: String?
     var state: PackageState
+    var stageLabel: String
+    var receivedBytes: Int64
+    var totalBytes: Int64
+    var speedBps: Double
+    var elapsedSec: Double
     var fileSizeBytes: Int64
     var sha256: String?
     var metadataPrivacy: String
+    var accountHint: String
     var portableManifest: String
+    var portableRecipeCount: Int
+    var manifestReplicationCount: Int
+    var needsZipNormalization: Bool
     var sinfCount: Int
     var cryptId: Int
+    var codeSignStatus: String
+    var codeSignIntegrity: String
+    var codeSignSigner: String
+    var codeSignTeamId: String
+    var profileType: String
+    var profileExpiresAt: String
+    var profileExpired: Bool
+    var certExpiresAt: String
+    var certExpired: Bool
     var localIPAURL: URL?
     var errorMessage: String?
     let createdAt: Date
 
+    var isActive: Bool {
+        state == .downloading || state == .processing
+    }
+
+    var progressFraction: Double? {
+        guard totalBytes > 0 else { return nil }
+        return min(1.0, max(0.0, Double(receivedBytes) / Double(totalBytes)))
+    }
+
     var formattedSize: String {
-        guard fileSizeBytes > 0 else { return "—" }
-        return ByteCountFormatter.string(fromByteCount: fileSizeBytes, countStyle: .file)
+        let bytes = fileSizeBytes > 0 ? fileSizeBytes : totalBytes
+        guard bytes > 0 else { return "—" }
+        return ByteCountFormatter.string(fromByteCount: bytes, countStyle: .file)
+    }
+
+    var formattedReceived: String {
+        ByteCountFormatter.string(fromByteCount: max(0, receivedBytes), countStyle: .file)
+    }
+
+    var formattedTotal: String {
+        guard totalBytes > 0 else { return "…" }
+        return ByteCountFormatter.string(fromByteCount: totalBytes, countStyle: .file)
+    }
+
+    var formattedSpeed: String {
+        guard speedBps > 0 else { return "—" }
+        let bytes = Int64(speedBps)
+        return "\(ByteCountFormatter.string(fromByteCount: bytes, countStyle: .file))/с"
+    }
+
+    var formattedETA: String? {
+        guard speedBps > 1024, totalBytes > receivedBytes else { return nil }
+        let sec = Int((Double(totalBytes - receivedBytes) / speedBps).rounded())
+        if sec < 60 { return "~\(max(1, sec)) с" }
+        let min = sec / 60
+        let rem = sec % 60
+        return rem == 0 ? "~\(min) мин" : "~\(min) мин \(rem) с"
     }
 }
