@@ -1,26 +1,21 @@
 import SwiftUI
 
-struct AccountExportView: View {
+struct AccountView: View {
     @Bindable var controller: AppController
     @State private var email = ""
     @State private var password = ""
     @State private var showPassword = false
     @State private var twoFactorCode = ""
-    @State private var anisetteDraft = ""
-    @State private var showAdvanced = false
 
     var body: some View {
         NavigationStack {
             Form {
-                if let session = controller.accountSession {
-                    Section("Активная сессия") {
-                        LabeledContent("Имя", value: session.accountName)
-                        LabeledContent("Apple ID", value: session.appleIDEmail)
-                        LabeledContent("DSID", value: session.dsid)
-                        LabeledContent("Storefront", value: session.storefront)
-                        LabeledContent("Pod", value: session.podHost)
-                        LabeledContent("GUID", value: session.guid)
-                            .font(.caption.monospaced())
+                if let account = controller.account {
+                    Section("Активный Apple Account") {
+                        LabeledContent("Имя", value: account.Name)
+                        LabeledContent("Apple ID", value: account.Email)
+                        LabeledContent("Страна", value: account.Country)
+                        LabeledContent("Storefront", value: account.StoreFront)
                     }
 
                     Section {
@@ -66,7 +61,7 @@ struct AccountExportView: View {
 
                         if controller.requiresTwoFactor {
                             VStack(alignment: .leading, spacing: 6) {
-                                Text("Код подтверждения 2FA")
+                                Text("Код подтверждения 2FA (6 цифр)")
                                     .font(.caption)
                                     .foregroundStyle(.secondary)
                                 TextField("123456", text: $twoFactorCode)
@@ -76,24 +71,16 @@ struct AccountExportView: View {
                             .padding(.vertical, 2)
                         }
                     } header: {
-                        Text("Вход в Apple Account")
+                        Text("Вход через движок applekit")
                     } footer: {
-                        Text("Используется постоянный macOS GUID (\(controller.emulatedGUID.isEmpty ? "…" : controller.emulatedGUID)). Токен и cookies хранятся только в Keychain устройства.")
-                    }
-
-                    if let hint = controller.twoFactorHint {
-                        Section {
-                            Label(hint, systemImage: "lock.shield")
-                                .font(.footnote)
-                                .foregroundStyle(.blue)
-                        }
+                        Text("Используется официальный GrandSlam SRP-6a + IDMS/ADI + uTLS из hyperion-cs/appleseum v1.2.1. Пароль не сохраняется; сессия хранится только в Keychain.")
                     }
 
                     if let error = controller.authError {
-                        Section("Ошибка авторизации") {
+                        Section("Ответ Apple") {
                             Text(error)
                                 .font(.footnote.monospaced())
-                                .foregroundStyle(.red)
+                                .foregroundStyle(controller.requiresTwoFactor ? .blue : .red)
                                 .textSelection(.enabled)
                         }
                     }
@@ -104,7 +91,7 @@ struct AccountExportView: View {
                                 await controller.signIn(
                                     email: email,
                                     password: password,
-                                    code: controller.requiresTwoFactor ? twoFactorCode : nil
+                                    code: controller.requiresTwoFactor ? twoFactorCode : ""
                                 )
                             }
                         } label: {
@@ -118,41 +105,9 @@ struct AccountExportView: View {
                         }
                         .disabled(email.isEmpty || password.isEmpty || controller.isAuthenticating || (controller.requiresTwoFactor && twoFactorCode.count < 6))
                     }
-
-                    Section {
-                        DisclosureGroup("Anisette и диагностика", isExpanded: $showAdvanced) {
-                            VStack(alignment: .leading, spacing: 6) {
-                                Text("URL Anisette v3 (необязательно)")
-                                    .font(.caption)
-                                    .foregroundStyle(.secondary)
-                                TextField("https://your-anisette.example.com", text: $anisetteDraft)
-                                    .keyboardType(.URL)
-                                    .textInputAutocapitalization(.never)
-                                    .autocorrectionDisabled()
-                                    .font(.caption.monospaced())
-                                Button("Сохранить URL Anisette") {
-                                    controller.updateAnisetteURL(anisetteDraft)
-                                }
-                                .font(.caption)
-                            }
-                            .padding(.vertical, 4)
-
-                            if !controller.authLogs.isEmpty {
-                                ForEach(controller.authLogs.prefix(10)) { log in
-                                    Text(log.message)
-                                        .font(.caption2.monospaced())
-                                        .foregroundStyle(.secondary)
-                                        .textSelection(.enabled)
-                                }
-                            }
-                        }
-                    }
                 }
             }
             .navigationTitle("Аккаунт")
-            .onAppear {
-                anisetteDraft = controller.anisetteURL
-            }
         }
     }
 }

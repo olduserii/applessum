@@ -17,7 +17,7 @@ const NAV_ITEMS: { id: WorkspaceTab; label: string }[] = [
 export default function App() {
   const [activeTab, setActiveTab] = useState<WorkspaceTab>('overview');
   const [selectedFilePath, setSelectedFilePath] = useState<string>(
-    'Appleseum/Core/AppleStoreClient.swift'
+    'Appleseum/Bridge/AppleseumCoreBridge.swift'
   );
   const [toast, setToast] = useState<string | null>(null);
 
@@ -40,7 +40,10 @@ export default function App() {
   const handleDownloadZip = () => {
     const blob = buildZipBlob(
       ALL_SWIFT_PROJECT_FILES.map((file) => ({
-        path: file.path.startsWith('.github/') ? file.path : `ios/${file.path}`,
+        path:
+          file.path.startsWith('.github/') || file.path.startsWith('ios-engine/')
+            ? file.path
+            : `ios/${file.path}`,
         content: file.content,
       })),
       'Appleseum-iOS-v1.2.1'
@@ -144,7 +147,7 @@ export default function App() {
       <footer className="border-t border-[#E2E8F0] bg-white">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-5 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs text-[#64748B]">
           <span>
-            Appleseum iOS — вход в Apple Account, экспорт из App Store и импорт .ipa (ZIPFoundation)
+            Appleseum iOS — нативный SwiftUI-интерфейс над Go-движком hyperion-cs/appleseum v1.2.1 (libappleseum.a)
           </span>
           <a
             href="https://github.com/hyperion-cs/appleseum/releases/tag/appleseum-v1.2.1"

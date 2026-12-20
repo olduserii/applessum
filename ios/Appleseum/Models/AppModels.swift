@@ -1,89 +1,91 @@
 import Foundation
 
-enum IPAExportPolicy: String, CaseIterable, Identifiable, Codable, Sendable {
-    case portableClean = "portable"
-    case preserveAccountBinding = "personal"
+struct EngineEnvelope<T: Decodable>: Decodable {
+    let ok: Bool
+    let code: String?
+    let error: String?
+    let data: T?
+    let session: Data?
 
-    var id: String { rawValue }
-
-    var title: String {
-        switch self {
-        case .portableClean: return "Портативный IPA"
-        case .preserveAccountBinding: return "Личная копия"
-        }
+    enum CodingKeys: String, CodingKey {
+        case ok, code, error, data, session
     }
 
-    var detail: String {
-        switch self {
-        case .portableClean:
-            return "Удаляет iTunesMetadata.plist и ZipMetadata.plist из архива."
-        case .preserveAccountBinding:
-            return "Сохраняет метаданные и внедряет SC_Info/*.sinf для вашего аккаунта."
-        }
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.ok = try c.decode(Bool.self, forKey: .ok)
+        self.code = try c.decodeIfPresent(String.self, forKey: .code)
+        self.error = try c.decodeIfPresent(String.self, forKey: .error)
+        self.data = try c.decodeIfPresent(T.self, forKey: .data)
+        self.session = nil
     }
 }
 
-struct StorefrontOption: Identifiable, Hashable, Sendable {
-    let code: String
+struct EmptyPayload: Decodable {}
+
+struct AppleAccountInfo: Codable, Sendable {
+    let Email: String
+    let Name: String
+    let StoreFront: String
+    let Country: String
+}
+
+struct AccountPurchase: Identifiable, Codable, Hashable, Sendable {
+    let id: Int64
     let name: String
-    let storefrontHeader: String
-    var id: String { code }
+    let purchasedAt: String
+    let artworkUrl: String
+    let size: Int64?
+    let delisted: Bool
 
-    static let presets: [StorefrontOption] = [
-        .init(code: "RU", name: "Россия (RU)", storefrontHeader: "143469-16,29"),
-        .init(code: "US", name: "США (US)", storefrontHeader: "143441-1,29"),
-        .init(code: "KZ", name: "Казахстан (KZ)", storefrontHeader: "143517-16,29"),
-        .init(code: "TR", name: "Турция (TR)", storefrontHeader: "143480-19,29"),
-        .init(code: "GB", name: "Великобритания (GB)", storefrontHeader: "143444-2,29"),
-        .init(code: "DE", name: "Германия (DE)", storefrontHeader: "143443-4,29"),
-        .init(code: "NL", name: "Нидерланды (NL)", storefrontHeader: "143452-9,29"),
-        .init(code: "JP", name: "Япония (JP)", storefrontHeader: "143462-9,29"),
-    ]
+    var formattedSize: String {
+        guard let size, size > 0 else { return "—" }
+        return ByteCountFormatter.string(fromByteCount: size, countStyle: .file)
+    }
 }
 
-struct SerializedCookie: Codable, Sendable {
+struct VersionListResult: Codable, Sendable {
+    let ids: [String]
+    let latest: String
+}
+
+struct StoreCatalogApp: Identifiable, Codable, Hashable, Sendable {
+    var id: String { "\(bundleId)@\(version)#\(build)" }
+    let bundleId: String
     let name: String
-    let value: String
-    let domain: String
-    let path: String
-    let expiresDate: Date?
-    let isSecure: Bool
+    let productName: String
+    let developerName: String
+    let appStoreId: UInt64
+    let category: String
+    let version: String
+    let build: String
+    let minOs: String
+    let sizeBytes: UInt64
+    let sha256: String
+    let downloadUrl: String
+    let releaseId: String
 
-    init?(cookie: HTTPCookie) {
-        self.name = cookie.name
-        self.value = cookie.value
-        self.domain = cookie.domain
-        self.path = cookie.path
-        self.expiresDate = cookie.expiresDate
-        self.isSecure = cookie.isSecure
-    }
-
-    func toHTTPCookie() -> HTTPCookie? {
-        var props: [HTTPCookiePropertyKey: Any] = [
-            .name: name,
-            .value: value,
-            .domain: domain,
-            .path: path,
-            .secure: isSecure ? "TRUE" : "FALSE",
-        ]
-        if let expiresDate {
-            props[.expires] = expiresDate
-        }
-        return HTTPCookie(properties: props)
+    var formattedSize: String {
+        guard sizeBytes > 0 else { return "—" }
+        return ByteCountFormatter.string(fromByteCount: Int64(sizeBytes), countStyle: .file)
     }
 }
 
-struct AppleAccountSession: Codable, Sendable {
-    let appleIDEmail: String
-    let accountName: String
-    let dsid: String
-    let storefront: String
-    let passwordToken: String
-    let podHost: String
-    let authEndpointUsed: String
-    let guid: String
-    let cookies: [SerializedCookie]
-    let createdAt: Date
+struct IPADetails: Codable, Sendable {
+    let bundleId: String
+    let displayName: String
+    let version: String
+    let build: String
+    let minimumOs: String
+    let versionId: String
+    let artistName: String
+    let itemId: Int64
+    let sizeBytes: Int64
+    let sha256: String
+    let metadataPrivacy: String
+    let portableManifest: String
+    let sinfCount: Int
+    let cryptId: Int
 }
 
 enum PackageState: String, Codable, Sendable {
@@ -97,19 +99,19 @@ struct IPAArchiveRecord: Identifiable, Codable, Equatable, Sendable {
     let id: UUID
     /// Функция appleseum v1.2.1: редактируемое название записи
     var displayName: String
-    var bundleIdentifier: String
+    var bundleId: String
     var version: String
-    var minimumOSVersion: String
-    var executableName: String
+    var build: String
+    var minimumOs: String
     let sourceLabel: String
-    var exportPolicy: IPAExportPolicy
     var state: PackageState
-    var progress: Double
     var fileSizeBytes: Int64
-    var containsPersonalMetadata: Bool
-    var containsSinf: Bool
+    var sha256: String?
+    var metadataPrivacy: String
+    var portableManifest: String
+    var sinfCount: Int
+    var cryptId: Int
     var localIPAURL: URL?
-    var sha256Hex: String?
     var errorMessage: String?
     let createdAt: Date
 
@@ -117,49 +119,4 @@ struct IPAArchiveRecord: Identifiable, Codable, Equatable, Sendable {
         guard fileSizeBytes > 0 else { return "—" }
         return ByteCountFormatter.string(fromByteCount: fileSizeBytes, countStyle: .file)
     }
-}
-
-struct StoreSearchItem: Identifiable, Codable, Hashable, Sendable {
-    let trackId: Int64
-    let trackName: String
-    let bundleId: String
-    let sellerName: String
-    let version: String
-    let price: Double
-    let formattedPrice: String?
-    let fileSizeBytes: String?
-    let minimumOsVersion: String?
-    let artworkUrl100: String?
-
-    var id: Int64 { trackId }
-
-    var sizeDisplay: String {
-        guard let str = fileSizeBytes, let bytes = Int64(str), bytes > 0 else { return "—" }
-        return ByteCountFormatter.string(fromByteCount: bytes, countStyle: .file)
-    }
-}
-
-struct CatalogAppItem: Identifiable, Codable, Hashable, Sendable {
-    let id: String
-    let title: String
-    let developer: String
-    let bundleIdentifier: String
-    let version: String
-    let minIOSVersion: String
-    let sizeBytes: Int64
-    let downloadURL: URL
-    let iconURL: URL?
-    let isPortableClean: Bool
-}
-
-struct AuthDiagnosticEntry: Identifiable, Sendable {
-    let id = UUID()
-    let timestamp: Date
-    let message: String
-}
-
-struct StoreDownloadPayload: @unchecked Sendable {
-    let downloadURL: URL
-    let metadataPlistData: Data?
-    let sinfs: [(id: Int, data: Data)]
 }

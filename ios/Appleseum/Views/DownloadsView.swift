@@ -4,7 +4,7 @@ import UniformTypeIdentifiers
 struct DownloadsView: View {
     @Bindable var controller: AppController
     @State private var showFileImporter = false
-    @State private var importPolicy: IPAExportPolicy = .portableClean
+    @State private var cleanOnImport = true
     @State private var renamingRecord: IPAArchiveRecord?
     @State private var renameDraft = ""
 
@@ -12,13 +12,7 @@ struct DownloadsView: View {
         NavigationStack {
             List {
                 Section {
-                    Picker("При импорте", selection: $importPolicy) {
-                        ForEach(IPAExportPolicy.allCases) { policy in
-                            Text(policy.title).tag(policy)
-                        }
-                    }
-                    .pickerStyle(.segmented)
-
+                    Toggle("Очищать iTunesMetadata.plist при импорте", isOn: $cleanOnImport)
                     Button {
                         showFileImporter = true
                     } label: {
@@ -26,14 +20,14 @@ struct DownloadsView: View {
                             .fontWeight(.medium)
                     }
                 } footer: {
-                    Text(importPolicy.detail)
+                    Text("Инспекция и перепаковка выполняются через оригинальный applekit/ipa (v1.2.1).")
                 }
 
                 if controller.archives.isEmpty {
                     ContentUnavailableView(
                         "Файлов IPA пока нет",
                         systemImage: "archivebox",
-                        description: Text("Импортируйте локальный .ipa или скачайте приложение во вкладке «Поиск».")
+                        description: Text("Скачайте приложение из «Покупок» или «Магазина», либо импортируйте свой .ipa.")
                     )
                 } else {
                     Section("Библиотека IPA") {
@@ -41,17 +35,15 @@ struct DownloadsView: View {
                             VStack(alignment: .leading, spacing: 8) {
                                 HStack(alignment: .top) {
                                     VStack(alignment: .leading, spacing: 3) {
-                                        Text(record.displayName)
-                                            .font(.headline)
-                                        Text("\(record.bundleIdentifier) · v\(record.version)")
+                                        Text(record.displayName).font(.headline)
+                                        Text("\(record.bundleId) · v\(record.version)")
                                             .font(.caption.monospaced())
                                             .foregroundStyle(.secondary)
-                                        Text("\(record.sourceLabel) · iOS \(record.minimumOSVersion)+ · \(record.formattedSize)")
+                                        Text("\(record.sourceLabel) · iOS \(record.minimumOs)+ · \(record.formattedSize)")
                                             .font(.caption)
                                             .foregroundStyle(.secondary)
                                     }
                                     Spacer()
-                                    // Переименование записи (функция appleseum v1.2.1)
                                     Button {
                                         renameDraft = record.displayName
                                         renamingRecord = record
@@ -59,23 +51,20 @@ struct DownloadsView: View {
                                         Image(systemName: "pencil")
                                     }
                                     .buttonStyle(.borderless)
-                                    .accessibilityLabel("Переименовать запись")
+                                    .accessibilityLabel("Переименовать")
                                 }
 
                                 if record.state == .downloading || record.state == .processing {
-                                    ProgressView(value: record.progress) {
-                                        Text(record.state == .downloading ? "Загрузка…" : "Обработка архива ZIP…")
-                                            .font(.caption2)
-                                            .foregroundStyle(.secondary)
-                                    }
+                                    ProgressView(record.state == .downloading ? "Загрузка…" : "Анализ applekit/ipa…")
+                                        .font(.caption)
                                 } else if record.state == .ready {
                                     Text(
-                                        "iTunesMetadata: \(record.containsPersonalMetadata ? "есть" : "очищено") · SC_Info/sinf: \(record.containsSinf ? "есть" : "нет")"
+                                        "Metadata: \(record.metadataPrivacy) · Portable: \(record.portableManifest) · SINF: \(record.sinfCount) · cryptId: \(record.cryptId)"
                                     )
-                                    .font(.caption2)
+                                    .font(.caption2.monospaced())
                                     .foregroundStyle(.secondary)
 
-                                    if let sha = record.sha256Hex {
+                                    if let sha = record.sha256 {
                                         Text("SHA-256: \(sha.prefix(16))…")
                                             .font(.caption2.monospaced())
                                             .foregroundStyle(.secondary)
@@ -90,9 +79,9 @@ struct DownloadsView: View {
                                             .controlSize(.small)
                                         }
 
-                                        if record.containsPersonalMetadata {
+                                        if record.metadataPrivacy == "account" {
                                             Button("Очистить метаданные") {
-                                                Task { await controller.stripMetadata(for: record.id) }
+                                                Task { await controller.cleanMetadata(for: record.id) }
                                             }
                                             .buttonStyle(.bordered)
                                             .controlSize(.small)
@@ -121,7 +110,7 @@ struct DownloadsView: View {
                 allowsMultipleSelection: false
             ) { result in
                 if case .success(let urls) = result, let first = urls.first {
-                    Task { await controller.importLocalIPA(from: first, policy: importPolicy) }
+                    Task { await controller.importLocalIPA(from: first, cleanMetadata: cleanOnImport) }
                 }
             }
             .alert("Переименовать пакет", isPresented: Binding(

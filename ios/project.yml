@@ -6,11 +6,6 @@ options:
   createIntermediateGroups: true
   defaultConfig: Release
 
-packages:
-  ZIPFoundation:
-    url: https://github.com/weichsel/ZIPFoundation.git
-    from: 0.9.19
-
 settings:
   base:
     SWIFT_VERSION: "6.0"
@@ -29,6 +24,7 @@ targets:
       - path: Appleseum
         excludes:
           - "Resources/**"
+          - "Bridge/*.h"
     resources:
       - path: Appleseum/Resources/Assets.xcassets
         optional: true
@@ -40,11 +36,24 @@ targets:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: io.github.hyperioncs.appleseum
         MARKETING_VERSION: "1.2.1"
-        CURRENT_PROJECT_VERSION: "2702"
+        CURRENT_PROJECT_VERSION: "2703"
         TARGETED_DEVICE_FAMILY: "1,2"
         SUPPORTS_XR_DESIGNED_FOR_IPHONE_IPAD: YES
-    dependencies:
-      - package: ZIPFoundation
+        SWIFT_OBJC_BRIDGING_HEADER: Appleseum/Bridge/Appleseum-Bridging-Header.h
+        HEADER_SEARCH_PATHS:
+          - "$(inherited)"
+          - "$(SRCROOT)/Appleseum/Bridge"
+        LIBRARY_SEARCH_PATHS:
+          - "$(inherited)"
+          - "$(SRCROOT)/Vendor"
+        OTHER_LDFLAGS:
+          - "$(inherited)"
+          - "-lappleseum"
+          - "-lresolv"
+          - "-framework"
+          - "CoreFoundation"
+          - "-framework"
+          - "Security"
     scheme:
       testTargets: []
       gatherCoverageData: false

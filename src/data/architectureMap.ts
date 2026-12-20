@@ -21,98 +21,98 @@ export interface CorePrinciple {
 export const CORE_PRINCIPLES: CorePrinciple[] = [
   {
     index: '01',
-    title: 'Исправлен вход в Apple Account (bag.xml + POST-редиректы)',
+    title: 'Настоящий вход applekit (GrandSlam SRP-6a + IDMS/ADI + uTLS)',
     description:
-      'Вместо прямого запроса без завершающего / и без обработки редиректов клиент резолвит authenticateAccount из init.itunes.apple.com/bag.xml, сам переотправляет POST при 301/302/307/308, хранит macOS GUID, cookies и pod-хост в Keychain.',
+      'Вместо самописного URLSession-клиента приложение встраивает неизменённый Go-движок hyperion-cs/appleseum v1.2.1 через c-archive (libappleseum.a) с полной поддержкой SRP-6a 2048-bit, ADI provisioning, uTLS и 2FA.',
   },
   {
     index: '02',
-    title: 'Реальная 2FA и прозрачная диагностика вместо Cocoa-ошибки',
+    title: 'Вся история покупок, включая удалённые приложения',
     description:
-      'Перед вызовом PropertyListSerialization проверяется HTTP-статус, пустое тело (204) и тип ответа. Коды 5002 / 2042 и MZFinance.BadLogin.Configurator_message корректно включают поле 6-значного кода 2FA.',
+      'Вызов client.Catalog обращается к ph2.itunes.apple.com/settings и ph2.itunes.apple.com/purchaseHistory, проверяет платформу, помечает удалённые из App Store приложения (delisted: true) и загружает список прошлых версий.',
   },
   {
     index: '03',
-    title: 'Настоящий импорт и очистка .ipa через ZIPFoundation',
+    title: 'Реальный индекс hyperion-cs/appleseum-store (index.v2.zip)',
     description:
-      'Импорт открывает настоящий ZIP-архив, читает Payload/*.app/Info.plist (название, Bundle ID, версию, MinimumOSVersion), проверяет SC_Info/*.sinf и по-настоящему удаляет iTunesMetadata.plist и ZipMetadata.plist.',
+      'Вместо выдуманного catalog.json движок загружает актуальный index.v2.zip из GitHub Releases, распаковывает index.v2.yaml, разбирает категории, продукты, версии и прямые ссылки на релизные .ipa.',
   },
   {
     index: '04',
-    title: 'Без локального сервера и itms-services://',
+    title: 'Нативный разбор и очистка .ipa через applekit/ipa',
     description:
-      'Локальный HTTP/OTA сервер, вкладка «Сервер» и itms-services:// полностью удалены. Оставлены только 3 сфокусированные вкладки: Поиск (App Store + каталог), Аккаунт и Файлы IPA с экспортом через ShareLink.',
+      'Импорт и скачивание используют оригинальные InspectDetails и RepackIpa (чтение MetadataPrivacy, PortableManifest, SINF, CryptId, SHA-256 и удаление iTunesMetadata.plist). Локальный сервер и itms-services:// полностью удалены.',
   },
 ];
 
 export const PORT_MAPPING: PortMappingRow[] = [
   {
     component: 'Авторизация Apple Account',
-    originalLogic: 'bag.xml + auth/v1/native/fast/ + MZFinance + 2FA',
-    swiftNative: 'AppleStoreClient + NoRedirectDelegate + KeychainVault',
-    statusLabel: 'Исправлено',
-    targetFile: 'Appleseum/Core/AppleStoreClient.swift',
+    originalLogic: 'applekit.Authenticator.SignIn (SRP-6a, ADI, uTLS, 2FA)',
+    swiftNative: 'libappleseum.a → Appleseum_SignIn + KeychainVault',
+    statusLabel: '1-в-1 (Go core)',
+    targetFile: 'ios-engine/main.go',
   },
   {
-    component: 'Сессия, cookies и macOS GUID',
-    originalLogic: 'Локальный cookie jar + постоянный device GUID',
-    swiftNative: 'HTTPCookieStorage + SerializedCookie в Keychain',
-    statusLabel: 'Портировано',
-    targetFile: 'Appleseum/Core/KeychainVault.swift',
-  },
-  {
-    component: 'Поиск, лицензия и загрузка',
-    originalLogic: 'iTunes Search + buyProduct + volumeStoreDownloadProduct',
-    swiftNative: 'Поиск по регионам, бесплатная покупка и CDN + sinfs',
-    statusLabel: 'Портировано',
-    targetFile: 'Appleseum/Views/CatalogView.swift',
-  },
-  {
-    component: 'Импорт и очистка .ipa',
-    originalLogic: 'ZIP чтение Info.plist + удаление iTunesMetadata + replicateSinf',
-    swiftNative: 'IPAPackageManager + ZIPFoundation (SPM 0.9.19)',
-    statusLabel: 'Реальный ZIP',
-    targetFile: 'Appleseum/Core/IPAPackageManager.swift',
+    component: 'История покупок и удалённые',
+    originalLogic: 'ph2.itunes.apple.com (client.Catalog + Delisted)',
+    swiftNative: 'PurchasesView (Все / Удалённые) + выбор версий',
+    statusLabel: '1-в-1 (Go core)',
+    targetFile: 'Appleseum/Views/PurchasesView.swift',
   },
   {
     component: 'Каталог Appleseum Store',
-    originalLogic: 'Загрузка catalog.json с кэшированием',
-    swiftNative: 'StoreCatalogService + ETag кэш',
-    statusLabel: 'Портировано',
-    targetFile: 'Appleseum/Core/StoreCatalogService.swift',
+    originalLogic: 'appleseum-store releases/latest/download/index.v2.zip',
+    swiftNative: 'Appleseum_FetchStoreIndex → StoreView',
+    statusLabel: 'index.v2.yaml',
+    targetFile: 'Appleseum/Views/StoreView.swift',
   },
   {
-    component: 'Библиотека IPA и v1.2.1',
-    originalLogic: 'Импорт, SHA-256, переименование, экспорт файла',
-    swiftNative: 'DownloadsView + fileImporter + ShareLink + карандаш',
-    statusLabel: 'Без OTA-сервера',
+    component: 'Импорт, инспекция и очистка .ipa',
+    originalLogic: 'applekit/ipa.InspectDetails + RepackIpa',
+    swiftNative: 'Appleseum_InspectIPA / UnbindIPA + DownloadsView',
+    statusLabel: '1-в-1 (Go core)',
     targetFile: 'Appleseum/Views/DownloadsView.swift',
+  },
+  {
+    component: 'C ↔ Swift 6 мост',
+    originalLogic: 'C-archive экспорт libappleseum.a / libappleseum.h',
+    swiftNative: 'AppleseumCoreBridge + withMutableCString (strdup/free)',
+    statusLabel: 'Swift 6',
+    targetFile: 'Appleseum/Bridge/AppleseumCoreBridge.swift',
+  },
+  {
+    component: 'Автосборка .ipa в CI',
+    originalLogic: 'go build -buildmode=c-archive (GOOS=ios GOARCH=arm64)',
+    swiftNative: 'GitHub Actions (Go 1.27 + XcodeGen + xcodebuild)',
+    statusLabel: 'macos-latest',
+    targetFile: '.github/workflows/build-ipa.yml',
   },
 ];
 
 export const ENGINEERING_NOTES: EngineeringNote[] = [
   {
-    title: 'Почему на скриншоте была ошибка «isn’t in the correct format»',
-    summary: 'Старый клиент отправлял POST на /auth/v1/native/fast без завершающего «/» и без обработки HTTP 302.',
+    title: 'Почему раньше не было удалённых приложений и не работал вход',
+    summary: 'Прошлый вариант использовал упрощённый Swift-клиент и itunes.apple.com/search.',
     detail:
-      'URLSession при 302 сбрасывает POST в GET и теряет XML-тело. Apple возвращает HTML, JSON или пустой 204-ответ, который PropertyListSerialization не может прочитать. Теперь перед парсингом проверяется HTTP-код и тело ответа, а редиректы обрабатываются вручную с сохранением POST-запроса.',
+      'Публичный iTunes Search никогда не возвращает удалённые из App Store приложения, а упрощённый POST-запрос без GrandSlam SRP-6a, ADI provisioning и uTLS отклонялся серверами Apple (ошибка Cocoa о неверном формате). Сейчас оба репозитория прочитаны напрямую с GitHub, и в приложение встраивается оригинальный Go-движок appleseum-v1.2.1.',
   },
   {
-    title: 'Опциональный Anisette v3 в настройках входа',
-    summary: 'Если Apple отвечает пустым HTTP 204 или требует X-Apple-I-MD заголовки.',
+    title: 'Как устроена история покупок (включая delisted)',
+    summary: 'ph2.itunes.apple.com/settings + /purchaseHistory.',
     detail:
-      'В разделе «Anisette и диагностика» на экране входа можно указать адрес собственного Anisette v3 сервера — клиент сам загрузит заголовки X-Apple-I-MD* и приложит их к запросам входа, покупки и загрузки. Лог ответов отображается прямо там же.',
+      'Оригинальный applekit запрашивает список лет владения, постранично скачивает историю покупок типа APP, определяет доступность в текущей витрине App Store и помечает удалённые приложения флагом delisted. Для любого такого приложения можно открыть лист «Версии» и скачать нужную сборку.',
   },
   {
-    title: 'Настоящая работа с ZIP/IPA (replicateSinf и очистка)',
-    summary: 'Подключён пакет ZIPFoundation 0.9.19 через Swift Package Manager в ios/project.yml.',
+    title: 'Настоящий формат appleseum-store (v2)',
+    summary: 'index.v2.zip → index.v2.yaml.',
     detail:
-      'При скачивании с аккаунта в режиме «Личная копия» клиент записывает sinfs в Payload/*.app/SC_Info/ по Manifest.plist (как replicateSinf). В режиме «Портативный IPA» (и по кнопке «Очистить метаданные») реально удаляются iTunesMetadata.plist и META-INF/com.apple.ZipMetadata.plist.',
+      'Прежняя попытка читать catalog.json не соответствовала реальному репозиторию. Функция Appleseum_FetchStoreIndex скачивает официальный архив index.v2.zip, извлекает index.v2.yaml и собирает список приложений с категориями, минимальной версией iOS, SHA-256 и прямыми URL на GitHub Releases.',
   },
   {
-    title: 'Контраст полей ввода в тёмной теме iOS',
-    summary: 'На скриншоте плейсхолдер «Пароль» был почти не виден в Dark Mode.',
+    title: 'Сборка CGo для iOS (char* и mutability)',
+    summary: 'Автоматический учёт сигнатур CGo в Swift.',
     detail:
-      'В новом AccountExportView над каждым полем добавлены явные подписи, контрастный плейсхолдер, кнопка показа пароля (иконка глаза) и отдельная карточка ошибки с моноширинным текстом и выделением.',
+      'При компиляции go build -buildmode=c-archive CGo генерирует параметры char* (без const). В AppleseumCoreBridge.swift строки передаются через withMutableCString (strdup + defer free), что устраняет конфликт типов UnsafePointer/UnsafeMutablePointer при сборке на macos-latest.',
   },
 ];

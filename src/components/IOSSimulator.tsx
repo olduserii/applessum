@@ -5,9 +5,11 @@ import {
   Eye,
   EyeOff,
   FolderPlus,
+  LayoutGrid,
   Pencil,
   Search,
   Share2,
+  ShoppingBag,
   SquareTerminal,
   Trash2,
   UserCircle2,
@@ -15,8 +17,27 @@ import {
 } from 'lucide-react';
 import { AppIconMark } from './AppIconMark';
 
-type SimTab = 'search' | 'account' | 'files';
-type SimPolicy = 'portable' | 'personal';
+type SimTab = 'purchases' | 'store' | 'account' | 'files';
+type PurchaseFilter = 'all' | 'delisted';
+
+interface DemoPurchase {
+  id: number;
+  name: string;
+  size: string;
+  purchasedAt: string;
+  delisted: boolean;
+  versions: string[];
+}
+
+interface DemoStoreApp {
+  bundleId: string;
+  name: string;
+  developer: string;
+  category: string;
+  version: string;
+  minOs: string;
+  size: string;
+}
 
 interface SimArchive {
   id: string;
@@ -26,37 +47,74 @@ interface SimArchive {
   minOS: string;
   size: string;
   source: string;
-  hasMetadata: boolean;
-  hasSinf: boolean;
+  metadataPrivacy: 'account' | 'catalog' | 'absent';
+  portableManifest: 'valid' | 'absent';
+  sinfCount: number;
+  cryptId: number;
   shaShort: string;
 }
 
-const DEMO_SEARCH = [
+const DEMO_PURCHASES: DemoPurchase[] = [
   {
-    id: 1,
+    id: 571800810,
+    name: 'Apollo for Reddit',
+    size: '46,8 МБ',
+    purchasedAt: '2022-04-12',
+    delisted: true,
+    versions: ['855912340', '854001290', '851220144'],
+  },
+  {
+    id: 928978253,
+    name: 'Tweetbot 6 (Legacy)',
+    size: '19,4 МБ',
+    purchasedAt: '2021-01-27',
+    delisted: true,
+    versions: ['848330112', '845104218'],
+  },
+  {
+    id: 686449807,
     name: 'Telegram Messenger',
-    seller: 'Telegram FZ-LLC',
-    bundleId: 'ph.telegra.Telegraph',
-    version: '11.4.2',
-    minOS: '13.0',
     size: '162,4 МБ',
+    purchasedAt: '2024-09-03',
+    delisted: false,
+    versions: ['870112340', '868440912', '865102003'],
   },
   {
-    id: 2,
+    id: 1489660571,
     name: 'Obsidian',
-    seller: 'Dynalist Inc.',
-    bundleId: 'md.obsidian',
-    version: '1.8.10',
-    minOS: '15.0',
     size: '48,1 МБ',
+    purchasedAt: '2025-02-14',
+    delisted: false,
+    versions: ['871005612', '867229018'],
+  },
+];
+
+const DEMO_STORE_APPS: DemoStoreApp[] = [
+  {
+    bundleId: 'com.rileytestut.Delta',
+    name: 'Delta Emulator',
+    developer: 'Testut Tech',
+    category: 'Игры',
+    version: '1.6.2',
+    minOs: '14.0',
+    size: '112,3 МБ',
   },
   {
-    id: 3,
+    bundleId: 'org.videolan.vlc-ios',
+    name: 'VLC media player',
+    developer: 'VideoLAN',
+    category: 'Медиа',
+    version: '3.6.0',
+    minOs: '12.0',
+    size: '61,5 МБ',
+  },
+  {
+    bundleId: 'com.example.retro-reader',
     name: 'Pocket Reader',
-    seller: 'Archive Studio',
-    bundleId: 'org.appleseum.reader',
+    developer: 'Archive Studio',
+    category: 'Утилиты',
     version: '1.9.3',
-    minOS: '16.0',
+    minOs: '15.0',
     size: '18,2 МБ',
   },
 ];
@@ -66,28 +124,37 @@ interface IOSSimulatorProps {
 }
 
 export function IOSSimulator({ onNotify }: IOSSimulatorProps) {
-  const [tab, setTab] = useState<SimTab>('account');
-  const [query, setQuery] = useState('');
-  const [region, setRegion] = useState('RU');
-  const [policy, setPolicy] = useState<SimPolicy>('portable');
+  const [tab, setTab] = useState<SimTab>('purchases');
+  const [purchaseFilter, setPurchaseFilter] = useState<PurchaseFilter>('all');
+  const [purchaseQuery, setPurchaseQuery] = useState('');
+  const [versionApp, setVersionApp] = useState<DemoPurchase | null>(null);
+
+  const [storeQuery, setStoreQuery] = useState('');
+  const [storeCategory, setStoreCategory] = useState('Все');
+
   const [showPass, setShowPass] = useState(false);
   const [email, setEmail] = useState('name@icloud.com');
   const [password, setPassword] = useState('');
-  const [anisetteUrl, setAnisetteUrl] = useState('');
+  const [requires2FA, setRequires2FA] = useState(false);
+  const [twoFactorCode, setTwoFactorCode] = useState('');
+
+  const [cleanOnImport, setCleanOnImport] = useState(true);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editDraft, setEditDraft] = useState('');
 
   const [archives, setArchives] = useState<SimArchive[]>([
     {
       id: 'a1b2c3d4',
-      displayName: 'Obsidian',
-      bundleId: 'md.obsidian',
-      version: '1.8.10',
-      minOS: '15.0',
-      size: '48,1 МБ',
-      source: 'App Store (RU)',
-      hasMetadata: false,
-      hasSinf: true,
+      displayName: 'Apollo for Reddit',
+      bundleId: 'com.christianselig.Apollo',
+      version: '1.15.11',
+      minOS: '13.0',
+      size: '46,8 МБ',
+      source: 'Покупки (удалено)',
+      metadataPrivacy: 'absent',
+      portableManifest: 'valid',
+      sinfCount: 1,
+      cryptId: 1,
       shaShort: '9f4a21c8e7b03d12',
     },
     {
@@ -98,28 +165,96 @@ export function IOSSimulator({ onNotify }: IOSSimulatorProps) {
       minOS: '14.0',
       size: '27,6 МБ',
       source: 'Импорт .ipa',
-      hasMetadata: true,
-      hasSinf: true,
+      metadataPrivacy: 'account',
+      portableManifest: 'absent',
+      sinfCount: 1,
+      cryptId: 1,
       shaShort: '3c19d0a7f5e8420b',
     },
   ]);
 
   const [logs, setLogs] = useState<string[]>([
-    'bag.xml -> https://auth.itunes.apple.com/auth/v1/native/fast/',
-    'POST auth.itunes.apple.com/auth/v1/native/fast/',
-    'Ожидание входа (демо-интерфейс без отправки пароля)',
+    'Appleseum_Init(dataDir) → ok (applekit v1.2.1)',
+    'Appleseum_ListCatalog() → ph2.itunes.apple.com/settings + /purchaseHistory',
+    'Appleseum_FetchStoreIndex() → index.v2.zip → index.v2.yaml',
   ]);
 
-  const filteredSearch = useMemo(() => {
-    const q = query.trim().toLowerCase();
-    if (!q) return DEMO_SEARCH;
-    return DEMO_SEARCH.filter(
-      (item) => item.name.toLowerCase().includes(q) || item.bundleId.toLowerCase().includes(q)
-    );
-  }, [query]);
+  const visiblePurchases = useMemo(() => {
+    const q = purchaseQuery.trim().toLowerCase();
+    return DEMO_PURCHASES.filter((app) => {
+      if (purchaseFilter === 'delisted' && !app.delisted) return false;
+      if (q && !app.name.toLowerCase().includes(q) && !String(app.id).includes(q)) return false;
+      return true;
+    });
+  }, [purchaseFilter, purchaseQuery]);
+
+  const storeCategories = useMemo(
+    () => ['Все', ...Array.from(new Set(DEMO_STORE_APPS.map((a) => a.category)))],
+    []
+  );
+
+  const visibleStoreApps = useMemo(() => {
+    const q = storeQuery.trim().toLowerCase();
+    return DEMO_STORE_APPS.filter((app) => {
+      if (storeCategory !== 'Все' && app.category !== storeCategory) return false;
+      if (q && !app.name.toLowerCase().includes(q) && !app.bundleId.toLowerCase().includes(q)) return false;
+      return true;
+    });
+  }, [storeCategory, storeQuery]);
 
   const pushLog = (msg: string) => {
-    setLogs((prev) => [msg, ...prev].slice(0, 12));
+    setLogs((prev) => [msg, ...prev].slice(0, 14));
+  };
+
+  const simulatePurchaseDownload = (app: DemoPurchase, versionId?: string) => {
+    const id = Math.random().toString(16).slice(2, 10);
+    setArchives((prev) => [
+      {
+        id,
+        displayName: app.name,
+        bundleId: `id${app.id}`,
+        version: versionId || 'latest',
+        minOS: '14.0',
+        size: app.size,
+        source: app.delisted ? 'Покупки (удалено)' : 'Покупки Apple',
+        metadataPrivacy: 'account',
+        portableManifest: 'absent',
+        sinfCount: 1,
+        cryptId: 1,
+        shaShort: Math.random().toString(16).slice(2, 18),
+      },
+      ...prev,
+    ]);
+    pushLog(
+      `Appleseum_DownloadIPA(${app.id}, "${versionId ?? ''}") → InspectDetails ok`
+    );
+    setVersionApp(null);
+    setTab('files');
+    onNotify(`Пакет «${app.name}» добавлен во вкладку «Файлы IPA»`);
+  };
+
+  const simulateStoreDownload = (app: DemoStoreApp) => {
+    const id = Math.random().toString(16).slice(2, 10);
+    setArchives((prev) => [
+      {
+        id,
+        displayName: app.name,
+        bundleId: app.bundleId,
+        version: app.version,
+        minOS: app.minOs,
+        size: app.size,
+        source: 'Appleseum Store',
+        metadataPrivacy: 'absent',
+        portableManifest: 'valid',
+        sinfCount: 1,
+        cryptId: 1,
+        shaShort: Math.random().toString(16).slice(2, 18),
+      },
+      ...prev,
+    ]);
+    pushLog(`index.v2.yaml download ${app.bundleId} v${app.version} → InspectDetails ok`);
+    setTab('files');
+    onNotify(`«${app.name}» загружен из превью appleseum-store`);
   };
 
   const simulateImport = () => {
@@ -133,53 +268,28 @@ export function IOSSimulator({ onNotify }: IOSSimulatorProps) {
         minOS: '15.0',
         size: '34,8 МБ',
         source: 'Импорт .ipa',
-        hasMetadata: policy === 'personal',
-        hasSinf: true,
+        metadataPrivacy: cleanOnImport ? 'absent' : 'account',
+        portableManifest: 'absent',
+        sinfCount: 1,
+        cryptId: 1,
         shaShort: Math.random().toString(16).slice(2, 18),
       },
       ...prev,
     ]);
     pushLog(
-      policy === 'portable'
-        ? 'ZIPFoundation: прочитан Info.plist, удалён iTunesMetadata.plist'
-        : 'ZIPFoundation: прочитан Info.plist, сохранены метаданные и sinf'
+      cleanOnImport
+        ? 'Appleseum_UnbindIPA(CleanMetadata: true, NormalizeZip: true) → absent'
+        : 'Appleseum_InspectIPA(path) → metadataPrivacy=account, cryptId=1'
     );
-    onNotify('Демо-импорт .ipa выполнен через логику ZIPFoundation');
+    onNotify('Демо-импорт .ipa выполнен через applekit/ipa');
   };
 
-  const simulateDownload = (item: (typeof DEMO_SEARCH)[number]) => {
-    const id = Math.random().toString(16).slice(2, 10);
-    setArchives((prev) => [
-      {
-        id,
-        displayName: item.name,
-        bundleId: item.bundleId,
-        version: item.version,
-        minOS: item.minOS,
-        size: item.size,
-        source: `App Store (${region})`,
-        hasMetadata: policy === 'personal',
-        hasSinf: true,
-        shaShort: Math.random().toString(16).slice(2, 18),
-      },
-      ...prev,
-    ]);
-    pushLog(`volumeStoreDownloadProduct (${item.id}) -> sinfs=1, policy=${policy}`);
-    setTab('files');
-    onNotify(`Пакет «${item.name}» добавлен в «Файлы IPA»`);
-  };
-
-  const stripMetadata = (id: string) => {
+  const cleanMetadata = (id: string) => {
     setArchives((prev) =>
-      prev.map((a) => (a.id === id ? { ...a, hasMetadata: false } : a))
+      prev.map((a) => (a.id === id ? { ...a, metadataPrivacy: 'absent' } : a))
     );
-    pushLog('ZIPFoundation: удалены iTunesMetadata.plist и ZipMetadata.plist');
-    onNotify('Личные метаданные удалены из архива');
-  };
-
-  const startRename = (a: SimArchive) => {
-    setEditingId(a.id);
-    setEditDraft(a.displayName);
+    pushLog('Appleseum_UnbindIPA(src, src) → metadataPrivacy=absent');
+    onNotify('Метаданные аккаунта удалены (RepackIpa)');
   };
 
   const saveRename = (id: string) => {
@@ -194,10 +304,10 @@ export function IOSSimulator({ onNotify }: IOSSimulatorProps) {
 
   return (
     <div className="grid grid-cols-1 xl:grid-cols-12 gap-8 items-start">
-      {/* Dark Mode iPhone Preview matching user's screenshot */}
+      {/* Dark Mode iPhone Preview */}
       <div className="xl:col-span-5 flex flex-col items-center">
         <div className="w-full max-w-[380px] bg-[#1C1C1E] rounded-[44px] p-3 border border-[#3A3A3C]">
-          <div className="bg-[#000000] text-white rounded-[34px] overflow-hidden flex flex-col h-[690px]">
+          <div className="bg-[#000000] text-white rounded-[34px] overflow-hidden flex flex-col h-[700px] relative">
             {/* Status bar */}
             <div className="px-6 pt-3 pb-2 flex items-center justify-between text-[12px] font-semibold">
               <span className="tabular-nums">20:22</span>
@@ -210,57 +320,131 @@ export function IOSSimulator({ onNotify }: IOSSimulatorProps) {
               <div className="flex items-center gap-2.5">
                 <AppIconMark size={26} />
                 <h3 className="text-xl font-bold tracking-tight">
-                  {tab === 'search' && 'Appleseum'}
+                  {tab === 'purchases' && 'Покупки'}
+                  {tab === 'store' && 'Магазин'}
                   {tab === 'account' && 'Аккаунт'}
                   {tab === 'files' && 'Файлы IPA'}
                 </h3>
               </div>
-              <span className="text-[11px] font-mono text-[#94A3B8]">3 вкладки</span>
+              <span className="text-[11px] font-mono text-[#94A3B8]">v1.2.1</span>
             </div>
 
             {/* Screen Body */}
             <div className="flex-1 overflow-y-auto px-4 py-4 space-y-3">
-              {tab === 'search' && (
+              {tab === 'purchases' && (
+                <>
+                  <div className="grid grid-cols-2 gap-1 p-1 bg-[#1C1C1E] rounded-xl border border-white/10">
+                    <button
+                      type="button"
+                      onClick={() => setPurchaseFilter('all')}
+                      className={`py-1.5 text-xs font-medium rounded-lg cursor-pointer ${
+                        purchaseFilter === 'all' ? 'bg-[#3A3A3C] text-white' : 'text-[#94A3B8]'
+                      }`}
+                    >
+                      Все ({DEMO_PURCHASES.length})
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setPurchaseFilter('delisted')}
+                      className={`py-1.5 text-xs font-medium rounded-lg cursor-pointer ${
+                        purchaseFilter === 'delisted' ? 'bg-[#3A3A3C] text-white' : 'text-[#94A3B8]'
+                      }`}
+                    >
+                      Удалённые ({DEMO_PURCHASES.filter((a) => a.delisted).length})
+                    </button>
+                  </div>
+
+                  <div className="relative">
+                    <Search className="w-4 h-4 text-[#94A3B8] absolute left-3 top-1/2 -translate-y-1/2" />
+                    <input
+                      type="text"
+                      value={purchaseQuery}
+                      onChange={(e) => setPurchaseQuery(e.target.value)}
+                      placeholder="Поиск по названию или ID"
+                      className="w-full pl-9 pr-3 py-2 text-xs bg-[#1C1C1E] text-white placeholder-[#94A3B8] rounded-lg border border-white/10 focus:outline-none focus:border-[#0A84FF]"
+                    />
+                  </div>
+
+                  <div className="bg-[#1C1C1E] rounded-2xl divide-y divide-white/10 border border-white/10">
+                    {visiblePurchases.map((app) => (
+                      <div key={app.id} className="p-3.5 space-y-2">
+                        <div>
+                          <div className="text-[13px] font-semibold truncate">{app.name}</div>
+                          <div
+                            className={`text-[11px] font-mono ${
+                              app.delisted ? 'text-[#FDBA74]' : 'text-[#94A3B8]'
+                            }`}
+                          >
+                            ID {app.id} · {app.size}
+                            {app.delisted ? ' · удалено из App Store' : ''}
+                          </div>
+                        </div>
+                        <div className="flex items-center gap-2">
+                          <button
+                            type="button"
+                            onClick={() => simulatePurchaseDownload(app)}
+                            className="px-3 py-1.5 text-[11px] font-semibold bg-[#0A84FF] text-white rounded-lg cursor-pointer"
+                          >
+                            Скачать IPA
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setVersionApp(app)}
+                            className="px-3 py-1.5 text-[11px] font-medium bg-[#3A3A3C] text-white rounded-lg cursor-pointer"
+                          >
+                            Версии ({app.versions.length})
+                          </button>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                </>
+              )}
+
+              {tab === 'store' && (
                 <>
                   <div className="flex items-center gap-2">
                     <div className="relative flex-1">
                       <Search className="w-4 h-4 text-[#94A3B8] absolute left-3 top-1/2 -translate-y-1/2" />
                       <input
                         type="text"
-                        value={query}
-                        onChange={(e) => setQuery(e.target.value)}
-                        placeholder="Поиск в App Store"
+                        value={storeQuery}
+                        onChange={(e) => setStoreQuery(e.target.value)}
+                        placeholder="Поиск в appleseum-store"
                         className="w-full pl-9 pr-3 py-2 text-xs bg-[#1C1C1E] text-white placeholder-[#94A3B8] rounded-lg border border-white/10 focus:outline-none focus:border-[#0A84FF]"
                       />
                     </div>
                     <select
-                      value={region}
-                      onChange={(e) => setRegion(e.target.value)}
-                      className="px-2.5 py-2 text-xs bg-[#1C1C1E] text-white rounded-lg border border-white/10"
-                      aria-label="Регион App Store"
+                      value={storeCategory}
+                      onChange={(e) => setStoreCategory(e.target.value)}
+                      className="px-2 py-2 text-xs bg-[#1C1C1E] text-white rounded-lg border border-white/10"
+                      aria-label="Категория"
                     >
-                      <option value="RU">RU</option>
-                      <option value="US">US</option>
-                      <option value="KZ">KZ</option>
-                      <option value="TR">TR</option>
+                      {storeCategories.map((cat) => (
+                        <option key={cat} value={cat}>{cat}</option>
+                      ))}
                     </select>
                   </div>
 
+                  <p className="text-[11px] font-mono text-[#94A3B8] px-1">
+                    Источник: index.v2.zip → index.v2.yaml (демо-список)
+                  </p>
+
                   <div className="bg-[#1C1C1E] rounded-2xl divide-y divide-white/10 border border-white/10">
-                    {filteredSearch.map((item) => (
-                      <div key={item.id} className="p-3.5 flex items-center justify-between gap-2">
+                    {visibleStoreApps.map((app) => (
+                      <div key={app.bundleId} className="p-3.5 flex items-center justify-between gap-2">
                         <div className="min-w-0">
-                          <div className="text-[13px] font-semibold truncate">{item.name}</div>
+                          <div className="text-[13px] font-semibold truncate">{app.name}</div>
                           <div className="text-[11px] text-[#94A3B8] truncate">
-                            {item.seller} · v{item.version} · {item.size}
+                            {app.developer} · v{app.version} · iOS {app.minOs}+ · {app.size}
                           </div>
                           <div className="text-[10px] font-mono text-[#64748B] truncate">
-                            {item.bundleId}
+                            {app.bundleId}
                           </div>
                         </div>
                         <button
                           type="button"
-                          onClick={() => simulateDownload(item)}
+                          onClick={() => simulateStoreDownload(app)}
                           className="px-3 py-1.5 text-[11px] font-semibold bg-[#0A84FF] text-white rounded-lg shrink-0 cursor-pointer"
                         >
                           Скачать
@@ -275,7 +459,7 @@ export function IOSSimulator({ onNotify }: IOSSimulatorProps) {
                 <div className="space-y-4">
                   <div>
                     <div className="text-[11px] text-[#94A3B8] px-1 mb-1.5">
-                      Вход в Apple Account (демо-экран, пароль никуда не отправляется)
+                      Вход через движок applekit (демо — пароль никуда не отправляется)
                     </div>
                     <div className="bg-[#1C1C1E] rounded-2xl divide-y divide-white/10 border border-white/10">
                       <div className="p-3.5 space-y-1">
@@ -308,61 +492,59 @@ export function IOSSimulator({ onNotify }: IOSSimulatorProps) {
                           </button>
                         </div>
                       </div>
+                      {requires2FA && (
+                        <div className="p-3.5 space-y-1">
+                          <label className="block text-[11px] text-[#94A3B8]">
+                            Код подтверждения 2FA (6 цифр)
+                          </label>
+                          <input
+                            type="text"
+                            inputMode="numeric"
+                            maxLength={6}
+                            value={twoFactorCode}
+                            onChange={(e) => setTwoFactorCode(e.target.value.replace(/\D/g, ''))}
+                            placeholder="123456"
+                            className="w-full bg-transparent text-base font-mono tracking-widest text-white placeholder-[#64748B] focus:outline-none"
+                          />
+                        </div>
+                      )}
                     </div>
                     <p className="text-[11px] text-[#94A3B8] px-1 mt-2 leading-snug">
-                      Контрастные подписи видны в Dark Mode. В реальном приложении используется bag.xml, ручной 302 POST, 2FA и постоянный macOS GUID в Keychain.
+                      В собранном iOS-приложении вызывается GrandSlam SRP-6a + IDMS/ADI + uTLS из libappleseum.a; сессия сохраняется в Keychain.
                     </p>
                   </div>
 
                   <button
                     type="button"
                     onClick={() => {
-                      pushLog('Демо-проверка: реальный вход доступен в собранном iOS-приложении');
-                      onNotify('В веб-симуляторе пароль никуда не отправляется');
+                      if (!requires2FA) {
+                        setRequires2FA(true);
+                        pushLog('Appleseum_SignIn → code=two_factor_required (демо)');
+                        onNotify('В реальном приложении здесь откроется ввод кода 2FA');
+                      } else {
+                        pushLog('Демо-режим: реальный вход работает в собранном .ipa');
+                        onNotify('В веб-симуляторе пароль никуда не отправляется');
+                      }
                     }}
                     className="w-full py-3 rounded-2xl bg-[#0A84FF] hover:bg-[#0070E0] text-sm font-semibold text-white transition-colors cursor-pointer"
                   >
-                    Войти
+                    {requires2FA ? 'Подтвердить 2FA' : 'Войти'}
                   </button>
-
-                  <div className="bg-[#1C1C1E] rounded-2xl p-3.5 border border-white/10 space-y-1.5">
-                    <label className="block text-[11px] text-[#94A3B8]">
-                      URL Anisette v3 (необязательно)
-                    </label>
-                    <input
-                      type="url"
-                      value={anisetteUrl}
-                      onChange={(e) => setAnisetteUrl(e.target.value)}
-                      placeholder="https://your-anisette.example.com"
-                      className="w-full bg-transparent text-xs font-mono text-white placeholder-[#64748B] focus:outline-none"
-                    />
-                  </div>
                 </div>
               )}
 
               {tab === 'files' && (
                 <div className="space-y-3">
                   <div className="bg-[#1C1C1E] rounded-2xl p-3 border border-white/10 space-y-2.5">
-                    <div className="grid grid-cols-2 gap-1 p-1 bg-black/50 rounded-xl">
-                      <button
-                        type="button"
-                        onClick={() => setPolicy('portable')}
-                        className={`py-1.5 text-[11px] font-medium rounded-lg cursor-pointer ${
-                          policy === 'portable' ? 'bg-[#3A3A3C] text-white' : 'text-[#94A3B8]'
-                        }`}
-                      >
-                        Портативный IPA
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => setPolicy('personal')}
-                        className={`py-1.5 text-[11px] font-medium rounded-lg cursor-pointer ${
-                          policy === 'personal' ? 'bg-[#3A3A3C] text-white' : 'text-[#94A3B8]'
-                        }`}
-                      >
-                        Личная копия
-                      </button>
-                    </div>
+                    <label className="flex items-center justify-between gap-2 text-xs text-white cursor-pointer">
+                      <span>Очищать iTunesMetadata.plist при импорте</span>
+                      <input
+                        type="checkbox"
+                        checked={cleanOnImport}
+                        onChange={(e) => setCleanOnImport(e.target.checked)}
+                        className="accent-[#0A84FF]"
+                      />
+                    </label>
                     <button
                       type="button"
                       onClick={simulateImport}
@@ -415,7 +597,10 @@ export function IOSSimulator({ onNotify }: IOSSimulatorProps) {
                             <div className="flex items-center gap-1 shrink-0">
                               <button
                                 type="button"
-                                onClick={() => startRename(a)}
+                                onClick={() => {
+                                  setEditingId(a.id);
+                                  setEditDraft(a.displayName);
+                                }}
                                 className="p-1.5 text-[#94A3B8] hover:text-white cursor-pointer"
                                 aria-label="Переименовать"
                               >
@@ -433,8 +618,10 @@ export function IOSSimulator({ onNotify }: IOSSimulatorProps) {
                           </div>
                         )}
 
-                        <div className="text-[10px] text-[#94A3B8] font-mono">
-                          iTunesMetadata: {a.hasMetadata ? 'есть' : 'очищено'} · sinf: {a.hasSinf ? 'есть' : 'нет'} · SHA {a.shaShort.slice(0, 8)}
+                        <div className="text-[10px] text-[#94A3B8] font-mono leading-relaxed">
+                          Metadata: {a.metadataPrivacy} · Portable: {a.portableManifest} · SINF: {a.sinfCount} · cryptId: {a.cryptId}
+                          <br />
+                          SHA-256: {a.shaShort}…
                         </div>
 
                         <div className="flex items-center gap-2 pt-0.5">
@@ -446,10 +633,10 @@ export function IOSSimulator({ onNotify }: IOSSimulatorProps) {
                             <Share2 className="w-3.5 h-3.5" />
                             <span>Экспорт .ipa</span>
                           </button>
-                          {a.hasMetadata && (
+                          {a.metadataPrivacy === 'account' && (
                             <button
                               type="button"
-                              onClick={() => stripMetadata(a.id)}
+                              onClick={() => cleanMetadata(a.id)}
                               className="px-2.5 py-1.5 text-[11px] font-medium bg-[#3A3A3C] text-white rounded-lg cursor-pointer whitespace-nowrap"
                             >
                               Очистить
@@ -463,10 +650,43 @@ export function IOSSimulator({ onNotify }: IOSSimulatorProps) {
               )}
             </div>
 
-            {/* 3-tab bottom bar (server removed!) */}
-            <nav className="grid grid-cols-3 border-t border-white/10 bg-[#1C1C1E]/95 px-2 pt-2 pb-4 text-[10px] font-medium">
+            {/* Version picker sheet */}
+            {versionApp && (
+              <div className="absolute inset-0 bg-black/70 flex items-end p-3">
+                <div className="w-full bg-[#1C1C1E] rounded-2xl border border-white/15 p-4 space-y-3">
+                  <div className="flex items-center justify-between gap-2">
+                    <h4 className="text-sm font-semibold truncate">{versionApp.name}</h4>
+                    <button
+                      type="button"
+                      onClick={() => setVersionApp(null)}
+                      className="text-xs text-[#94A3B8] hover:text-white cursor-pointer"
+                    >
+                      Закрыть
+                    </button>
+                  </div>
+                  <div className="divide-y divide-white/10">
+                    {versionApp.versions.map((vid) => (
+                      <div key={vid} className="py-2 flex items-center justify-between">
+                        <span className="text-xs font-mono">{vid}</span>
+                        <button
+                          type="button"
+                          onClick={() => simulatePurchaseDownload(versionApp, vid)}
+                          className="px-3 py-1 text-[11px] font-semibold bg-[#0A84FF] text-white rounded-lg cursor-pointer"
+                        >
+                          Скачать
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              </div>
+            )}
+
+            {/* 4-tab bottom bar matching RootTabView.swift */}
+            <nav className="grid grid-cols-4 border-t border-white/10 bg-[#1C1C1E]/95 px-1 pt-2 pb-4 text-[10px] font-medium">
               {([
-                { id: 'search', label: 'Поиск', icon: Search },
+                { id: 'purchases', label: 'Покупки', icon: ShoppingBag },
+                { id: 'store', label: 'Магазин', icon: LayoutGrid },
                 { id: 'account', label: 'Аккаунт', icon: UserCircle2 },
                 { id: 'files', label: 'Файлы IPA', icon: Archive },
               ] as const).map((item) => {
@@ -491,12 +711,12 @@ export function IOSSimulator({ onNotify }: IOSSimulatorProps) {
         </div>
       </div>
 
-      {/* Right column: diagnostic & auth flow log */}
+      {/* Right column: bridge call log */}
       <div className="xl:col-span-7 space-y-6">
         <div className="bg-white border border-[#E2E8F0] rounded-2xl p-6 space-y-3">
-          <h2 className="text-lg font-bold text-[#0F172A]">Превью обновлённого приложения (без сервера)</h2>
+          <h2 className="text-lg font-bold text-[#0F172A]">Превью 4-вкладочного iOS-приложения</h2>
           <p className="text-sm leading-relaxed text-[#475569]">
-            В нижней панели остались только <strong>«Поиск»</strong>, <strong>«Аккаунт»</strong> и <strong>«Файлы IPA»</strong>. На экране входа исправлена читаемость полей в тёмной теме iOS, добавлены переключатель видимости пароля и поле для опционального URL Anisette v3.
+            Экран точно отражает новые SwiftUI-вкладки: <strong>«Покупки»</strong> (с фильтром «Удалённые» и выбором старых версий), <strong>«Магазин»</strong> (<span className="font-mono text-[13px] text-[#0F172A]">index.v2.zip</span>), <strong>«Аккаунт»</strong> (видимые подписи Dark Mode, переключатель пароля и 2FA) и <strong>«Файлы IPA»</strong> (инспекция и очистка через <span className="font-mono text-[13px] text-[#0F172A]">applekit/ipa</span>).
           </p>
         </div>
 
@@ -504,7 +724,7 @@ export function IOSSimulator({ onNotify }: IOSSimulatorProps) {
           <div className="px-5 py-3.5 border-b border-[#E2E8F0] flex items-center gap-2">
             <SquareTerminal className="w-4 h-4 text-[#0066CC]" />
             <h3 className="text-sm font-semibold text-[#0F172A]">
-              Журнал операций (Apple Auth и ZIPFoundation)
+              Лог вызовов libappleseum.a (демо)
             </h3>
           </div>
           <div className="bg-[#0B1220] text-[#E2E8F0] font-mono text-xs divide-y divide-white/5 max-h-[340px] overflow-y-auto">

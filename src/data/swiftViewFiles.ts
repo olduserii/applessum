@@ -6,7 +6,7 @@ export const SWIFT_VIEW_FILES: SwiftProjectFile[] = [
     folder: 'Appleseum/Views',
     name: 'RootTabView.swift',
     language: 'swift',
-    summary: '3 чистые вкладки SwiftUI: Поиск / Каталог, Аккаунт, Файлы IPA (без сервера и локальной установки).',
+    summary: '4 чистые вкладки SwiftUI: Покупки (включая удалённые), Магазин (appleseum-store), Аккаунт и Файлы IPA.',
     content: `import SwiftUI
 
 struct RootTabView: View {
@@ -14,12 +14,16 @@ struct RootTabView: View {
 
     var body: some View {
         TabView {
-            Tab("Поиск", systemImage: "magnifyingglass") {
-                CatalogView(controller: controller)
+            Tab("Покупки", systemImage: "bag") {
+                PurchasesView(controller: controller)
+            }
+
+            Tab("Магазин", systemImage: "square.grid.2x2") {
+                StoreView(controller: controller)
             }
 
             Tab("Аккаунт", systemImage: "person.crop.circle") {
-                AccountExportView(controller: controller)
+                AccountView(controller: controller)
             }
 
             Tab("Файлы IPA", systemImage: "archivebox") {
@@ -32,139 +36,151 @@ struct RootTabView: View {
 `,
   },
   {
-    path: 'Appleseum/Views/CatalogView.swift',
+    path: 'Appleseum/Views/PurchasesView.swift',
     folder: 'Appleseum/Views',
-    name: 'CatalogView.swift',
+    name: 'PurchasesView.swift',
     language: 'swift',
-    summary: 'Поиск в App Store (itunes.apple.com) + каталог appleseum-store + выбор политики экспорта .ipa.',
+    summary: 'Настоящая история покупок аккаунта (ph2.itunes.apple.com) с фильтром «Удалённые» и выбором старых версий.',
     content: `import SwiftUI
 
-struct CatalogView: View {
-    enum SourceMode: String, CaseIterable, Identifiable {
-        case appStore = "App Store"
-        case appleseumStore = "Каталог"
+struct PurchasesView: View {
+    enum Filter: String, CaseIterable, Identifiable {
+        case all = "Все"
+        case delisted = "Удалённые"
         var id: String { rawValue }
     }
 
     @Bindable var controller: AppController
-    @State private var sourceMode: SourceMode = .appStore
+    @State private var filter: Filter = .all
     @State private var query = ""
+    @State private var versionPickerApp: AccountPurchase?
+    @State private var loadedVersions: [String] = []
+    @State private var isLoadingVersions = false
+    @State private var versionError: String?
 
-    private var filteredCatalog: [CatalogAppItem] {
-        guard !query.isEmpty else { return controller.catalog }
-        return controller.catalog.filter {
-            $0.title.localizedCaseInsensitiveContains(query) ||
-            $0.bundleIdentifier.localizedCaseInsensitiveContains(query)
+    private var visibleApps: [AccountPurchase] {
+        controller.purchases.filter { app in
+            if filter == .delisted && !app.delisted { return false }
+            if !query.isEmpty && !app.name.localizedCaseInsensitiveContains(query) && !String(app.id).contains(query) {
+                return false
+            }
+            return true
         }
     }
 
     var body: some View {
         NavigationStack {
             List {
-                Section {
-                    Picker("Источник", selection: $sourceMode) {
-                        ForEach(SourceMode.allCases) { mode in
-                            Text(mode.rawValue).tag(mode)
-                        }
-                    }
-                    .pickerStyle(.segmented)
-
-                    if sourceMode == .appStore {
-                        Picker("Регион Store", selection: $controller.selectedStorefront) {
-                            ForEach(StorefrontOption.presets) { option in
-                                Text(option.name).tag(option)
+                if controller.account == nil {
+                    ContentUnavailableView(
+                        "Войдите в Apple Account",
+                        systemImage: "person.crop.circle.badge.questionmark",
+                        description: Text("После входа во вкладке «Аккаунт» здесь появится вся история покупок, включая удалённые из App Store приложения.")
+                    )
+                } else {
+                    Section {
+                        Picker("Фильтр", selection: $filter) {
+                            ForEach(Filter.allCases) { item in
+                                Text(item.rawValue).tag(item)
                             }
                         }
-
-                        Picker("Формат .ipa", selection: $controller.defaultExportPolicy) {
-                            ForEach(IPAExportPolicy.allCases) { policy in
-                                Text(policy.title).tag(policy)
-                            }
-                        }
+                        .pickerStyle(.segmented)
                     }
-                }
 
-                if sourceMode == .appStore {
-                    Section("Результаты App Store") {
-                        if controller.isSearching {
-                            ProgressView("Поиск в App Store…")
-                        } else if let err = controller.searchError {
-                            Text(err).font(.footnote).foregroundStyle(.red)
-                        } else if controller.searchResults.isEmpty {
-                            ContentUnavailableView(
-                                "Найдите приложение",
-                                systemImage: "magnifyingglass",
-                                description: Text("Введите название в строке поиска и нажмите «Найти», чтобы скачать .ipa через ваш Apple Account.")
-                            )
-                        } else {
-                            ForEach(controller.searchResults) { item in
-                                HStack(spacing: 12) {
-                                    VStack(alignment: .leading, spacing: 3) {
-                                        Text(item.trackName).font(.headline)
-                                        Text("\\(item.sellerName) · v\\(item.version) · \\(item.sizeDisplay)")
+                    if controller.isPurchasesLoading && controller.purchases.isEmpty {
+                        ProgressView("Загрузка истории покупок с ph2.itunes.apple.com…")
+                    } else if let err = controller.purchasesError {
+                        Text(err)
+                            .font(.footnote)
+                            .foregroundStyle(.red)
+                    } else if visibleApps.isEmpty {
+                        ContentUnavailableView(
+                            filter == .delisted ? "Удалённых приложений нет" : "Список пуст",
+                            systemImage: "bag",
+                            description: Text("Потяните вниз, чтобы обновить историю покупок.")
+                        )
+                    } else {
+                        Section("Найдено: \\(visibleApps.count)") {
+                            ForEach(visibleApps) { app in
+                                VStack(alignment: .leading, spacing: 6) {
+                                    HStack(alignment: .top) {
+                                        VStack(alignment: .leading, spacing: 2) {
+                                            Text(app.name)
+                                                .font(.headline)
+                                            Text(
+                                                "ID \\(app.id) · \\(app.formattedSize)\\(app.delisted ? " · удалено из App Store" : "")"
+                                            )
                                             .font(.caption)
-                                            .foregroundStyle(.secondary)
-                                        Text(item.bundleId)
-                                            .font(.caption2.monospaced())
-                                            .foregroundStyle(.secondary)
-                                    }
-                                    Spacer()
-                                    Button("Скачать") {
-                                        Task {
-                                            await controller.downloadFromAppStore(item, policy: controller.defaultExportPolicy)
+                                            .foregroundStyle(app.delisted ? .orange : .secondary)
                                         }
+                                        Spacer()
                                     }
-                                    .buttonStyle(.borderedProminent)
-                                    .controlSize(.small)
+
+                                    HStack(spacing: 8) {
+                                        Button("Скачать IPA") {
+                                            Task { await controller.downloadPurchase(app) }
+                                        }
+                                        .buttonStyle(.borderedProminent)
+                                        .controlSize(.small)
+
+                                        Button("Версии") {
+                                            versionPickerApp = app
+                                            loadedVersions = []
+                                            versionError = nil
+                                            isLoadingVersions = true
+                                            Task {
+                                                do {
+                                                    let res = try await controller.listVersions(appId: app.id)
+                                                    loadedVersions = res.ids.reversed()
+                                                } catch {
+                                                    versionError = error.localizedDescription
+                                                }
+                                                isLoadingVersions = false
+                                            }
+                                        }
+                                        .buttonStyle(.bordered)
+                                        .controlSize(.small)
+                                    }
                                 }
                                 .padding(.vertical, 4)
                             }
                         }
                     }
-                } else {
-                    Section("Appleseum Store") {
-                        if controller.isCatalogLoading && controller.catalog.isEmpty {
-                            ProgressView("Загрузка каталога…")
-                        } else if filteredCatalog.isEmpty {
-                            ContentUnavailableView(
-                                "Каталог пуст",
-                                systemImage: "archivebox",
-                                description: Text("Потяните вниз для обновления или импортируйте свой .ipa во вкладке «Файлы IPA».")
-                            )
+                }
+            }
+            .navigationTitle("Покупки")
+            .searchable(text: $query, prompt: "Поиск по названию или ID")
+            .refreshable {
+                await controller.refreshPurchases()
+            }
+            .sheet(item: $versionPickerApp) { app in
+                NavigationStack {
+                    List {
+                        if isLoadingVersions {
+                            ProgressView("Загрузка версий…")
+                        } else if let err = versionError {
+                            Text(err).font(.footnote).foregroundStyle(.red)
                         } else {
-                            ForEach(filteredCatalog) { item in
-                                HStack(spacing: 12) {
-                                    VStack(alignment: .leading, spacing: 3) {
-                                        Text(item.title).font(.headline)
-                                        Text("\\(item.developer) · v\\(item.version) · iOS \\(item.minIOSVersion)+")
-                                            .font(.caption)
-                                            .foregroundStyle(.secondary)
-                                    }
+                            ForEach(loadedVersions, id: \\.self) { vid in
+                                HStack {
+                                    Text(vid).font(.body.monospaced())
                                     Spacer()
                                     Button("Скачать") {
-                                        Task { await controller.enqueueFromCatalog(item) }
+                                        versionPickerApp = nil
+                                        Task { await controller.downloadPurchase(app, versionId: vid) }
                                     }
                                     .buttonStyle(.borderedProminent)
                                     .controlSize(.small)
                                 }
-                                .padding(.vertical, 4)
                             }
                         }
                     }
-                }
-            }
-            .navigationTitle("Appleseum")
-            .searchable(text: $query, prompt: sourceMode == .appStore ? "Название приложения в App Store" : "Поиск в каталоге")
-            .onSubmit(of: .search) {
-                if sourceMode == .appStore {
-                    Task { await controller.searchAppStore(query: query) }
-                }
-            }
-            .refreshable {
-                if sourceMode == .appStore && !query.isEmpty {
-                    await controller.searchAppStore(query: query)
-                } else {
-                    await controller.refreshCatalog()
+                    .navigationTitle(app.name)
+                    .toolbar {
+                        ToolbarItem(placement: .cancellationAction) {
+                            Button("Закрыть") { versionPickerApp = nil }
+                        }
+                    }
                 }
             }
         }
@@ -173,34 +189,121 @@ struct CatalogView: View {
 `,
   },
   {
-    path: 'Appleseum/Views/AccountExportView.swift',
+    path: 'Appleseum/Views/StoreView.swift',
     folder: 'Appleseum/Views',
-    name: 'AccountExportView.swift',
+    name: 'StoreView.swift',
     language: 'swift',
-    summary: 'Контрастный экран входа в Apple Account (с видимыми подписями в Dark Mode), 2FA, настройкой Anisette v3 и логом ответов Apple.',
+    summary: 'Настоящий каталог hyperion-cs/appleseum-store (index.v2.zip -> index.v2.yaml) с фильтром категорий и прямым скачиванием .ipa.',
     content: `import SwiftUI
 
-struct AccountExportView: View {
+struct StoreView: View {
+    @Bindable var controller: AppController
+    @State private var query = ""
+    @State private var selectedCategory = "Все"
+
+    private var categories: [String] {
+        let unique = Set(controller.storeApps.map(\\.category).filter { !$0.isEmpty })
+        return ["Все"] + unique.sorted()
+    }
+
+    private var filteredApps: [StoreCatalogApp] {
+        controller.storeApps.filter { app in
+            if selectedCategory != "Все" && app.category != selectedCategory { return false }
+            if !query.isEmpty {
+                let q = query.lowercased()
+                return app.name.lowercased().contains(q)
+                    || app.productName.lowercased().contains(q)
+                    || app.bundleId.lowercased().contains(q)
+                    || app.developerName.lowercased().contains(q)
+            }
+            return true
+        }
+    }
+
+    var body: some View {
+        NavigationStack {
+            List {
+                if !categories.isEmpty && categories.count > 1 {
+                    Section {
+                        Picker("Категория", selection: $selectedCategory) {
+                            ForEach(categories, id: \\.self) { cat in
+                                Text(cat).tag(cat)
+                            }
+                        }
+                    }
+                }
+
+                if controller.isStoreLoading && controller.storeApps.isEmpty {
+                    ProgressView("Загрузка каталога appleseum-store (index.v2.zip)…")
+                } else if let err = controller.storeError {
+                    Text(err)
+                        .font(.footnote)
+                        .foregroundStyle(.red)
+                } else if filteredApps.isEmpty {
+                    ContentUnavailableView(
+                        "Ничего не найдено",
+                        systemImage: "square.grid.2x2",
+                        description: Text("Потяните вниз, чтобы обновить index.v2.zip из appleseum-store.")
+                    )
+                } else {
+                    Section("Appleseum Store · \\(filteredApps.count)") {
+                        ForEach(filteredApps) { app in
+                            HStack(spacing: 12) {
+                                VStack(alignment: .leading, spacing: 3) {
+                                    Text(app.name).font(.headline)
+                                    Text("\\(app.developerName) · v\\(app.version) · iOS \\(app.minOs)+ · \\(app.formattedSize)")
+                                        .font(.caption)
+                                        .foregroundStyle(.secondary)
+                                    Text(app.bundleId)
+                                        .font(.caption2.monospaced())
+                                        .foregroundStyle(.secondary)
+                                }
+                                Spacer()
+                                Button("Скачать") {
+                                    Task { await controller.downloadFromStore(app) }
+                                }
+                                .buttonStyle(.borderedProminent)
+                                .controlSize(.small)
+                            }
+                            .padding(.vertical, 4)
+                        }
+                    }
+                }
+            }
+            .navigationTitle("Магазин")
+            .searchable(text: $query, prompt: "Поиск в appleseum-store")
+            .refreshable {
+                await controller.refreshStoreIndex()
+            }
+        }
+    }
+}
+`,
+  },
+  {
+    path: 'Appleseum/Views/AccountView.swift',
+    folder: 'Appleseum/Views',
+    name: 'AccountView.swift',
+    language: 'swift',
+    summary: 'Вход через реальный applekit (GrandSlam SRP-6a + IDMS/ADI + uTLS + 2FA) с контрастными подписями в Dark Mode.',
+    content: `import SwiftUI
+
+struct AccountView: View {
     @Bindable var controller: AppController
     @State private var email = ""
     @State private var password = ""
     @State private var showPassword = false
     @State private var twoFactorCode = ""
-    @State private var anisetteDraft = ""
-    @State private var showAdvanced = false
 
     var body: some View {
         NavigationStack {
             Form {
-                if let session = controller.accountSession {
-                    Section("Активная сессия") {
-                        LabeledContent("Имя", value: session.accountName)
-                        LabeledContent("Apple ID", value: session.appleIDEmail)
-                        LabeledContent("DSID", value: session.dsid)
-                        LabeledContent("Storefront", value: session.storefront)
-                        LabeledContent("Pod", value: session.podHost)
-                        LabeledContent("GUID", value: session.guid)
-                            .font(.caption.monospaced())
+                if let account = controller.account {
+                    Section("Активный Apple Account") {
+                        LabeledContent("Имя", value: account.Name)
+                        LabeledContent("Apple ID", value: account.Email)
+                        LabeledContent("Страна", value: account.Country)
+                        LabeledContent("Storefront", value: account.StoreFront)
                     }
 
                     Section {
@@ -246,7 +349,7 @@ struct AccountExportView: View {
 
                         if controller.requiresTwoFactor {
                             VStack(alignment: .leading, spacing: 6) {
-                                Text("Код подтверждения 2FA")
+                                Text("Код подтверждения 2FA (6 цифр)")
                                     .font(.caption)
                                     .foregroundStyle(.secondary)
                                 TextField("123456", text: $twoFactorCode)
@@ -256,24 +359,16 @@ struct AccountExportView: View {
                             .padding(.vertical, 2)
                         }
                     } header: {
-                        Text("Вход в Apple Account")
+                        Text("Вход через движок applekit")
                     } footer: {
-                        Text("Используется постоянный macOS GUID (\\(controller.emulatedGUID.isEmpty ? "…" : controller.emulatedGUID)). Токен и cookies хранятся только в Keychain устройства.")
-                    }
-
-                    if let hint = controller.twoFactorHint {
-                        Section {
-                            Label(hint, systemImage: "lock.shield")
-                                .font(.footnote)
-                                .foregroundStyle(.blue)
-                        }
+                        Text("Используется официальный GrandSlam SRP-6a + IDMS/ADI + uTLS из hyperion-cs/appleseum v1.2.1. Пароль не сохраняется; сессия хранится только в Keychain.")
                     }
 
                     if let error = controller.authError {
-                        Section("Ошибка авторизации") {
+                        Section("Ответ Apple") {
                             Text(error)
                                 .font(.footnote.monospaced())
-                                .foregroundStyle(.red)
+                                .foregroundStyle(controller.requiresTwoFactor ? .blue : .red)
                                 .textSelection(.enabled)
                         }
                     }
@@ -284,7 +379,7 @@ struct AccountExportView: View {
                                 await controller.signIn(
                                     email: email,
                                     password: password,
-                                    code: controller.requiresTwoFactor ? twoFactorCode : nil
+                                    code: controller.requiresTwoFactor ? twoFactorCode : ""
                                 )
                             }
                         } label: {
@@ -298,41 +393,9 @@ struct AccountExportView: View {
                         }
                         .disabled(email.isEmpty || password.isEmpty || controller.isAuthenticating || (controller.requiresTwoFactor && twoFactorCode.count < 6))
                     }
-
-                    Section {
-                        DisclosureGroup("Anisette и диагностика", isExpanded: $showAdvanced) {
-                            VStack(alignment: .leading, spacing: 6) {
-                                Text("URL Anisette v3 (необязательно)")
-                                    .font(.caption)
-                                    .foregroundStyle(.secondary)
-                                TextField("https://your-anisette.example.com", text: $anisetteDraft)
-                                    .keyboardType(.URL)
-                                    .textInputAutocapitalization(.never)
-                                    .autocorrectionDisabled()
-                                    .font(.caption.monospaced())
-                                Button("Сохранить URL Anisette") {
-                                    controller.updateAnisetteURL(anisetteDraft)
-                                }
-                                .font(.caption)
-                            }
-                            .padding(.vertical, 4)
-
-                            if !controller.authLogs.isEmpty {
-                                ForEach(controller.authLogs.prefix(10)) { log in
-                                    Text(log.message)
-                                        .font(.caption2.monospaced())
-                                        .foregroundStyle(.secondary)
-                                        .textSelection(.enabled)
-                                }
-                            }
-                        }
-                    }
                 }
             }
             .navigationTitle("Аккаунт")
-            .onAppear {
-                anisetteDraft = controller.anisetteURL
-            }
         }
     }
 }
@@ -343,14 +406,14 @@ struct AccountExportView: View {
     folder: 'Appleseum/Views',
     name: 'DownloadsView.swift',
     language: 'swift',
-    summary: 'Библиотека .ipa: реальный импорт из «Файлов», очистка iTunesMetadata.plist, переименование (v1.2.1), SHA-256 и экспорт через ShareLink.',
+    summary: 'Библиотека IPA: настоящий импорт через applekit/ipa.InspectDetails, очистка RepackIpa, переименование (v1.2.1) и экспорт ShareLink.',
     content: `import SwiftUI
 import UniformTypeIdentifiers
 
 struct DownloadsView: View {
     @Bindable var controller: AppController
     @State private var showFileImporter = false
-    @State private var importPolicy: IPAExportPolicy = .portableClean
+    @State private var cleanOnImport = true
     @State private var renamingRecord: IPAArchiveRecord?
     @State private var renameDraft = ""
 
@@ -358,13 +421,7 @@ struct DownloadsView: View {
         NavigationStack {
             List {
                 Section {
-                    Picker("При импорте", selection: $importPolicy) {
-                        ForEach(IPAExportPolicy.allCases) { policy in
-                            Text(policy.title).tag(policy)
-                        }
-                    }
-                    .pickerStyle(.segmented)
-
+                    Toggle("Очищать iTunesMetadata.plist при импорте", isOn: $cleanOnImport)
                     Button {
                         showFileImporter = true
                     } label: {
@@ -372,14 +429,14 @@ struct DownloadsView: View {
                             .fontWeight(.medium)
                     }
                 } footer: {
-                    Text(importPolicy.detail)
+                    Text("Инспекция и перепаковка выполняются через оригинальный applekit/ipa (v1.2.1).")
                 }
 
                 if controller.archives.isEmpty {
                     ContentUnavailableView(
                         "Файлов IPA пока нет",
                         systemImage: "archivebox",
-                        description: Text("Импортируйте локальный .ipa или скачайте приложение во вкладке «Поиск».")
+                        description: Text("Скачайте приложение из «Покупок» или «Магазина», либо импортируйте свой .ipa.")
                     )
                 } else {
                     Section("Библиотека IPA") {
@@ -387,17 +444,15 @@ struct DownloadsView: View {
                             VStack(alignment: .leading, spacing: 8) {
                                 HStack(alignment: .top) {
                                     VStack(alignment: .leading, spacing: 3) {
-                                        Text(record.displayName)
-                                            .font(.headline)
-                                        Text("\\(record.bundleIdentifier) · v\\(record.version)")
+                                        Text(record.displayName).font(.headline)
+                                        Text("\\(record.bundleId) · v\\(record.version)")
                                             .font(.caption.monospaced())
                                             .foregroundStyle(.secondary)
-                                        Text("\\(record.sourceLabel) · iOS \\(record.minimumOSVersion)+ · \\(record.formattedSize)")
+                                        Text("\\(record.sourceLabel) · iOS \\(record.minimumOs)+ · \\(record.formattedSize)")
                                             .font(.caption)
                                             .foregroundStyle(.secondary)
                                     }
                                     Spacer()
-                                    // Переименование записи (функция appleseum v1.2.1)
                                     Button {
                                         renameDraft = record.displayName
                                         renamingRecord = record
@@ -405,23 +460,20 @@ struct DownloadsView: View {
                                         Image(systemName: "pencil")
                                     }
                                     .buttonStyle(.borderless)
-                                    .accessibilityLabel("Переименовать запись")
+                                    .accessibilityLabel("Переименовать")
                                 }
 
                                 if record.state == .downloading || record.state == .processing {
-                                    ProgressView(value: record.progress) {
-                                        Text(record.state == .downloading ? "Загрузка…" : "Обработка архива ZIP…")
-                                            .font(.caption2)
-                                            .foregroundStyle(.secondary)
-                                    }
+                                    ProgressView(record.state == .downloading ? "Загрузка…" : "Анализ applekit/ipa…")
+                                        .font(.caption)
                                 } else if record.state == .ready {
                                     Text(
-                                        "iTunesMetadata: \\(record.containsPersonalMetadata ? "есть" : "очищено") · SC_Info/sinf: \\(record.containsSinf ? "есть" : "нет")"
+                                        "Metadata: \\(record.metadataPrivacy) · Portable: \\(record.portableManifest) · SINF: \\(record.sinfCount) · cryptId: \\(record.cryptId)"
                                     )
-                                    .font(.caption2)
+                                    .font(.caption2.monospaced())
                                     .foregroundStyle(.secondary)
 
-                                    if let sha = record.sha256Hex {
+                                    if let sha = record.sha256 {
                                         Text("SHA-256: \\(sha.prefix(16))…")
                                             .font(.caption2.monospaced())
                                             .foregroundStyle(.secondary)
@@ -436,9 +488,9 @@ struct DownloadsView: View {
                                             .controlSize(.small)
                                         }
 
-                                        if record.containsPersonalMetadata {
+                                        if record.metadataPrivacy == "account" {
                                             Button("Очистить метаданные") {
-                                                Task { await controller.stripMetadata(for: record.id) }
+                                                Task { await controller.cleanMetadata(for: record.id) }
                                             }
                                             .buttonStyle(.bordered)
                                             .controlSize(.small)
@@ -467,7 +519,7 @@ struct DownloadsView: View {
                 allowsMultipleSelection: false
             ) { result in
                 if case .success(let urls) = result, let first = urls.first {
-                    Task { await controller.importLocalIPA(from: first, policy: importPolicy) }
+                    Task { await controller.importLocalIPA(from: first, cleanMetadata: cleanOnImport) }
                 }
             }
             .alert("Переименовать пакет", isPresented: Binding(
@@ -493,7 +545,7 @@ struct DownloadsView: View {
     folder: 'Appleseum/Resources',
     name: 'Info.plist',
     language: 'xml',
-    summary: 'Поддержка открытия и сохранения файлов .ipa через приложение «Файлы» и AirDrop (без лишних сетевых разрешений).',
+    summary: 'Поддержка открытия и сохранения файлов .ipa через приложение «Файлы» и AirDrop.',
     content: `<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
@@ -515,7 +567,7 @@ struct DownloadsView: View {
   <key>CFBundleShortVersionString</key>
   <string>1.2.1</string>
   <key>CFBundleVersion</key>
-  <string>2702</string>
+  <string>2703</string>
   <key>LSSupportsOpeningDocumentsInPlace</key>
   <true/>
   <key>UIFileSharingEnabled</key>

@@ -2,7 +2,7 @@ export interface SwiftProjectFile {
   path: string;
   folder: string;
   name: string;
-  language: 'swift' | 'xml' | 'yaml' | 'markdown';
+  language: 'swift' | 'xml' | 'yaml' | 'markdown' | 'go' | 'c';
   summary: string;
   content: string;
 }
@@ -13,7 +13,7 @@ export const SWIFT_CORE_FILES: SwiftProjectFile[] = [
     folder: 'Корень проекта',
     name: 'project.yml',
     language: 'yaml',
-    summary: 'Спецификация XcodeGen с зависимостью ZIPFoundation (SPM) для реальной работы с .ipa и SC_Info/*.sinf.',
+    summary: 'XcodeGen-конфигурация, линкует реальную статическую библиотеку libappleseum.a из hyperion-cs/appleseum v1.2.1 (applekit).',
     content: `name: Appleseum
 options:
   bundleIdPrefix: io.github.hyperioncs
@@ -21,11 +21,6 @@ options:
     iOS: "18.0"
   createIntermediateGroups: true
   defaultConfig: Release
-
-packages:
-  ZIPFoundation:
-    url: https://github.com/weichsel/ZIPFoundation.git
-    from: 0.9.19
 
 settings:
   base:
@@ -45,6 +40,7 @@ targets:
       - path: Appleseum
         excludes:
           - "Resources/**"
+          - "Bridge/*.h"
     resources:
       - path: Appleseum/Resources/Assets.xcassets
         optional: true
@@ -56,11 +52,24 @@ targets:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: io.github.hyperioncs.appleseum
         MARKETING_VERSION: "1.2.1"
-        CURRENT_PROJECT_VERSION: "2702"
+        CURRENT_PROJECT_VERSION: "2703"
         TARGETED_DEVICE_FAMILY: "1,2"
         SUPPORTS_XR_DESIGNED_FOR_IPHONE_IPAD: YES
-    dependencies:
-      - package: ZIPFoundation
+        SWIFT_OBJC_BRIDGING_HEADER: Appleseum/Bridge/Appleseum-Bridging-Header.h
+        HEADER_SEARCH_PATHS:
+          - "$(inherited)"
+          - "$(SRCROOT)/Appleseum/Bridge"
+        LIBRARY_SEARCH_PATHS:
+          - "$(inherited)"
+          - "$(SRCROOT)/Vendor"
+        OTHER_LDFLAGS:
+          - "$(inherited)"
+          - "-lappleseum"
+          - "-lresolv"
+          - "-framework"
+          - "CoreFoundation"
+          - "-framework"
+          - "Security"
     scheme:
       testTargets: []
       gatherCoverageData: false
@@ -71,41 +80,19 @@ targets:
     folder: 'Корень проекта',
     name: 'README.md',
     language: 'markdown',
-    summary: 'Описание нативного клиента: вход в Apple Account (bag.xml + redirect-safe + 2FA), поиск/экспорт и реальный импорт .ipa.',
-    content: `# Appleseum IPA (iOS) — порт авторизации и работы с IPA
+    summary: 'Описание настоящего 1-в-1 порта через c-archive движок hyperion-cs/appleseum v1.2.1.',
+    content: `# Appleseum iOS — настоящий движок hyperion-cs/appleseum v1.2.1
 
-Нативное приложение на **Swift 6 / SwiftUI** без локального сервера и без \`itms-services://\`: только рабочий вход в Apple Account (как в \`hyperion-cs/appleseum\` / \`ipatool\`), поиск и экспорт \`.ipa\` из App Store, каталог \`appleseum-store\` и полноценный импорт/очистка \`.ipa\` файлов через **ZIPFoundation**.
+Это нативное SwiftUI-приложение **линкует настоящий, неизменённый Go-движок \`applekit\` и \`applekit/ipa\`** из \`hyperion-cs/appleseum\` (тег \`appleseum-v1.2.1\`) через \`go build -buildmode=c-archive\` (\`libappleseum.a\`) прямо внутри GitHub Actions на \`macos-latest\`.
 
-## Что исправлено во входе в Apple Account
+## Что именно работает 1-в-1
 
-Ранее \`auth.itunes.apple.com/auth/v1/native/fast\` без завершающего \`/\` и без обработки HTTP 302 редиректов возвращал не-plist ответ, из-за чего \`PropertyListSerialization\` выдавал ошибку \`The data couldn't be read because it isn't in the correct format.\`.
+- **Вход Apple Account**: настоящий GrandSlam SRP-6a 2048-bit + IDMS/ADI provisioning + uTLS Configurator + 2FA (\`applekit.Authenticator.SignIn\`), сохранение устройства в \`apple-device.json\` и сессии в Keychain.
+- **Список всех покупок и удалённых приложений**: настоящий \`client.Catalog\` (\`ph2.itunes.apple.com/settings\` + \`ph2.itunes.apple.com/purchaseHistory\` + проверка платформы + отметка \`delisted: true\`), плюс выбор прошлых версий (\`client.Versions\`).
+- **Настоящий каталог Appleseum Store**: загрузка \`https://github.com/hyperion-cs/appleseum-store/releases/latest/download/index.v2.zip\`, разбор \`index.v2.yaml\`, все категории, версии и прямые ссылки на релизные \`.ipa\`.
+- **Настоящий импорт и очистка .ipa**: \`applekit/ipa.InspectDetails\` (чтение \`Info.plist\`, \`MetadataPrivacy\`, \`PortableManifest\`, \`Sinfs\`, \`CryptId\`, SHA-256) и \`applekit/ipa.RepackIpa\` (\`CleanMetadata: true, NormalizeZip: true\`), переименование записей (v1.2.1), экспорт через \`ShareLink\`.
 
-Теперь реализован полный протокол:
-- Разрешение актуального \`authenticateAccount\` URL из \`https://init.itunes.apple.com/bag.xml?guid=<GUID>\` (с каскадным fallback на \`auth/v1/native/fast/\` и \`MZFinance.woa/wa/authenticate\`).
-- Ручная обработка HTTP \`301 / 302 / 307 / 308\` без сброса \`POST\` в \`GET\` и с отслеживанием \`pod\` хоста (\`pXX-buy.itunes.apple.com\`).
-- Сохранение эмулированного macOS \`guid\`, \`storeFront\` (\`x-set-apple-store-front\`) и сессионных cookies в Keychain.
-- Корректная обработка 2FA (\`MZFinance.BadLogin.Configurator_message\`, коды \`5002 / 2034 / 2042\`, повтор с \`attempt = 2\` и 6-значным кодом).
-- Подробная диагностика HTTP-ответа вместо нечитаемой ошибки парсера.
-- Опциональный URL собственного Anisette v3 сервера (на случай, если Apple требует заголовки \`X-Apple-I-MD*\`).
-
-## Реальный импорт, очистка и экспорт .ipa (ZIPFoundation)
-
-- Чтение настоящего \`Payload/<App>.app/Info.plist\` (название, \`Bundle ID\`, версия, минимальная iOS, \`CFBundleExecutable\`).
-- Проверка наличия \`iTunesMetadata.plist\`, \`META-INF/com.apple.ZipMetadata.plist\` и \`SC_Info/*.sinf\`.
-- **Портативный IPA**: реальное удаление \`iTunesMetadata.plist\` и \`META-INF/com.apple.ZipMetadata.plist\` из архива через \`ZIPFoundation\`.
-- **Личная копия**: инъекция \`sinfs\` (\`replicateSinf\` по \`SC_Info/Manifest.plist\`) и сохранение метаданных без парольного токена.
-- Вычисление SHA-256, переименование записей (v1.2.1), экспорт через \`ShareLink\` и сохранение в «Файлы».
-
-## Сборка
-
-\`\`\`bash
-brew install xcodegen
-cd ios
-xcodegen generate
-open Appleseum.xcodeproj
-\`\`\`
-
-Или просто отправьте изменения в GitHub — workflow \`.github/workflows/build-ipa.yml\` сам скачает \`ZIPFoundation\`, сгенерирует проект и соберёт \`.ipa\`.
+Локальный сервер и \`itms-services://\` полностью убраны.
 `,
   },
   {
@@ -139,93 +126,95 @@ struct AppleseumApp: App {
     folder: 'Appleseum/Models',
     name: 'AppModels.swift',
     language: 'swift',
-    summary: 'Модели: сессия Apple Account (с cookies и pod), регионы Storefront, результаты поиска и библиотека IPA.',
+    summary: 'Модели, точно соответствующие JSON-ответам реального Go-движка applekit и appleseum-store v2.',
     content: `import Foundation
 
-enum IPAExportPolicy: String, CaseIterable, Identifiable, Codable, Sendable {
-    case portableClean = "portable"
-    case preserveAccountBinding = "personal"
+struct EngineEnvelope<T: Decodable>: Decodable {
+    let ok: Bool
+    let code: String?
+    let error: String?
+    let data: T?
+    let session: Data?
 
-    var id: String { rawValue }
-
-    var title: String {
-        switch self {
-        case .portableClean: return "Портативный IPA"
-        case .preserveAccountBinding: return "Личная копия"
-        }
+    enum CodingKeys: String, CodingKey {
+        case ok, code, error, data, session
     }
 
-    var detail: String {
-        switch self {
-        case .portableClean:
-            return "Удаляет iTunesMetadata.plist и ZipMetadata.plist из архива."
-        case .preserveAccountBinding:
-            return "Сохраняет метаданные и внедряет SC_Info/*.sinf для вашего аккаунта."
-        }
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.ok = try c.decode(Bool.self, forKey: .ok)
+        self.code = try c.decodeIfPresent(String.self, forKey: .code)
+        self.error = try c.decodeIfPresent(String.self, forKey: .error)
+        self.data = try c.decodeIfPresent(T.self, forKey: .data)
+        self.session = nil
     }
 }
 
-struct StorefrontOption: Identifiable, Hashable, Sendable {
-    let code: String
+struct EmptyPayload: Decodable {}
+
+struct AppleAccountInfo: Codable, Sendable {
+    let Email: String
+    let Name: String
+    let StoreFront: String
+    let Country: String
+}
+
+struct AccountPurchase: Identifiable, Codable, Hashable, Sendable {
+    let id: Int64
     let name: String
-    let storefrontHeader: String
-    var id: String { code }
+    let purchasedAt: String
+    let artworkUrl: String
+    let size: Int64?
+    let delisted: Bool
 
-    static let presets: [StorefrontOption] = [
-        .init(code: "RU", name: "Россия (RU)", storefrontHeader: "143469-16,29"),
-        .init(code: "US", name: "США (US)", storefrontHeader: "143441-1,29"),
-        .init(code: "KZ", name: "Казахстан (KZ)", storefrontHeader: "143517-16,29"),
-        .init(code: "TR", name: "Турция (TR)", storefrontHeader: "143480-19,29"),
-        .init(code: "GB", name: "Великобритания (GB)", storefrontHeader: "143444-2,29"),
-        .init(code: "DE", name: "Германия (DE)", storefrontHeader: "143443-4,29"),
-        .init(code: "NL", name: "Нидерланды (NL)", storefrontHeader: "143452-9,29"),
-        .init(code: "JP", name: "Япония (JP)", storefrontHeader: "143462-9,29"),
-    ]
+    var formattedSize: String {
+        guard let size, size > 0 else { return "—" }
+        return ByteCountFormatter.string(fromByteCount: size, countStyle: .file)
+    }
 }
 
-struct SerializedCookie: Codable, Sendable {
+struct VersionListResult: Codable, Sendable {
+    let ids: [String]
+    let latest: String
+}
+
+struct StoreCatalogApp: Identifiable, Codable, Hashable, Sendable {
+    var id: String { "\\(bundleId)@\\(version)#\\(build)" }
+    let bundleId: String
     let name: String
-    let value: String
-    let domain: String
-    let path: String
-    let expiresDate: Date?
-    let isSecure: Bool
+    let productName: String
+    let developerName: String
+    let appStoreId: UInt64
+    let category: String
+    let version: String
+    let build: String
+    let minOs: String
+    let sizeBytes: UInt64
+    let sha256: String
+    let downloadUrl: String
+    let releaseId: String
 
-    init?(cookie: HTTPCookie) {
-        self.name = cookie.name
-        self.value = cookie.value
-        self.domain = cookie.domain
-        self.path = cookie.path
-        self.expiresDate = cookie.expiresDate
-        self.isSecure = cookie.isSecure
-    }
-
-    func toHTTPCookie() -> HTTPCookie? {
-        var props: [HTTPCookiePropertyKey: Any] = [
-            .name: name,
-            .value: value,
-            .domain: domain,
-            .path: path,
-            .secure: isSecure ? "TRUE" : "FALSE",
-        ]
-        if let expiresDate {
-            props[.expires] = expiresDate
-        }
-        return HTTPCookie(properties: props)
+    var formattedSize: String {
+        guard sizeBytes > 0 else { return "—" }
+        return ByteCountFormatter.string(fromByteCount: Int64(sizeBytes), countStyle: .file)
     }
 }
 
-struct AppleAccountSession: Codable, Sendable {
-    let appleIDEmail: String
-    let accountName: String
-    let dsid: String
-    let storefront: String
-    let passwordToken: String
-    let podHost: String
-    let authEndpointUsed: String
-    let guid: String
-    let cookies: [SerializedCookie]
-    let createdAt: Date
+struct IPADetails: Codable, Sendable {
+    let bundleId: String
+    let displayName: String
+    let version: String
+    let build: String
+    let minimumOs: String
+    let versionId: String
+    let artistName: String
+    let itemId: Int64
+    let sizeBytes: Int64
+    let sha256: String
+    let metadataPrivacy: String
+    let portableManifest: String
+    let sinfCount: Int
+    let cryptId: Int
 }
 
 enum PackageState: String, Codable, Sendable {
@@ -239,19 +228,19 @@ struct IPAArchiveRecord: Identifiable, Codable, Equatable, Sendable {
     let id: UUID
     /// Функция appleseum v1.2.1: редактируемое название записи
     var displayName: String
-    var bundleIdentifier: String
+    var bundleId: String
     var version: String
-    var minimumOSVersion: String
-    var executableName: String
+    var build: String
+    var minimumOs: String
     let sourceLabel: String
-    var exportPolicy: IPAExportPolicy
     var state: PackageState
-    var progress: Double
     var fileSizeBytes: Int64
-    var containsPersonalMetadata: Bool
-    var containsSinf: Bool
+    var sha256: String?
+    var metadataPrivacy: String
+    var portableManifest: String
+    var sinfCount: Int
+    var cryptId: Int
     var localIPAURL: URL?
-    var sha256Hex: String?
     var errorMessage: String?
     let createdAt: Date
 
@@ -260,51 +249,6 @@ struct IPAArchiveRecord: Identifiable, Codable, Equatable, Sendable {
         return ByteCountFormatter.string(fromByteCount: fileSizeBytes, countStyle: .file)
     }
 }
-
-struct StoreSearchItem: Identifiable, Codable, Hashable, Sendable {
-    let trackId: Int64
-    let trackName: String
-    let bundleId: String
-    let sellerName: String
-    let version: String
-    let price: Double
-    let formattedPrice: String?
-    let fileSizeBytes: String?
-    let minimumOsVersion: String?
-    let artworkUrl100: String?
-
-    var id: Int64 { trackId }
-
-    var sizeDisplay: String {
-        guard let str = fileSizeBytes, let bytes = Int64(str), bytes > 0 else { return "—" }
-        return ByteCountFormatter.string(fromByteCount: bytes, countStyle: .file)
-    }
-}
-
-struct CatalogAppItem: Identifiable, Codable, Hashable, Sendable {
-    let id: String
-    let title: String
-    let developer: String
-    let bundleIdentifier: String
-    let version: String
-    let minIOSVersion: String
-    let sizeBytes: Int64
-    let downloadURL: URL
-    let iconURL: URL?
-    let isPortableClean: Bool
-}
-
-struct AuthDiagnosticEntry: Identifiable, Sendable {
-    let id = UUID()
-    let timestamp: Date
-    let message: String
-}
-
-struct StoreDownloadPayload: @unchecked Sendable {
-    let downloadURL: URL
-    let metadataPlistData: Data?
-    let sinfs: [(id: Int, data: Data)]
-}
 `,
   },
   {
@@ -312,114 +256,50 @@ struct StoreDownloadPayload: @unchecked Sendable {
     folder: 'Appleseum/Core',
     name: 'KeychainVault.swift',
     language: 'swift',
-    summary: 'Локальное хранение сессии Apple Account, cookies и стабильного macOS GUID в Keychain.',
+    summary: 'Безопасное хранение JSON-сессии applekit (cookies + passwordToken + parameters) в iOS Keychain.',
     content: `import Foundation
 import Security
 
-enum KeychainError: LocalizedError {
-    case unexpectedStatus(OSStatus)
-
-    var errorDescription: String? {
-        "Ошибка Keychain (код \\(statusDescription))."
-    }
-
-    private var statusDescription: String {
-        switch self {
-        case .unexpectedStatus(let code): return String(code)
-        }
-    }
-}
-
-/// Хранит токен сессии, cookies и сгенерированный macOS GUID исключительно в Keychain устройства.
-/// Пароль пользователя в открытом виде не сохраняется никогда.
 actor KeychainVault {
-    private let service = "io.github.hyperioncs.appleseum.auth"
-    private let sessionKey = "apple-account-session-v2"
-    private let guidKey = "macos-emulated-guid"
-    private let anisetteKey = "custom-anisette-url"
+    private let service = "io.github.hyperioncs.appleseum.core"
+    private let sessionAccount = "applekit-session-json"
 
-    func saveSession(_ session: AppleAccountSession) throws {
-        let data = try JSONEncoder().encode(session)
-        try write(data, account: sessionKey)
-    }
-
-    func loadSession() -> AppleAccountSession? {
-        guard let data = read(account: sessionKey) else { return nil }
-        return try? JSONDecoder().decode(AppleAccountSession.self, from: data)
-    }
-
-    func clearSession() {
-        delete(account: sessionKey)
-    }
-
-    /// Сохраняет постоянный 12-символьный HEX GUID (как эмуляция macOS в hyperion-cs/appleseum),
-    /// чтобы код 2FA требовался только при первом входе.
-    func loadOrCreateGUID() -> String {
-        if let data = read(account: guidKey),
-           let existing = String(data: data, encoding: .utf8),
-           existing.count == 12 {
-            return existing
-        }
-        let hexChars = Array("0123456789ABCDEF")
-        let generated = String((0..<12).map { _ in hexChars.randomElement()! })
-        try? write(Data(generated.utf8), account: guidKey)
-        return generated
-    }
-
-    func saveAnisetteURL(_ rawURL: String) {
-        let trimmed = rawURL.trimmingCharacters(in: .whitespacesAndNewlines)
-        if trimmed.isEmpty {
-            delete(account: anisetteKey)
-        } else {
-            try? write(Data(trimmed.utf8), account: anisetteKey)
-        }
-    }
-
-    func loadAnisetteURL() -> String {
-        guard let data = read(account: anisetteKey),
-              let value = String(data: data, encoding: .utf8) else {
-            return ""
-        }
-        return value
-    }
-
-    private func write(_ data: Data, account: String) throws {
+    func saveSessionJSON(_ json: String) {
+        let data = Data(json.utf8)
         let query: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
             kSecAttrService as String: service,
-            kSecAttrAccount as String: account,
+            kSecAttrAccount as String: sessionAccount,
         ]
         SecItemDelete(query as CFDictionary)
 
-        var attributes = query
-        attributes[kSecValueData as String] = data
-        attributes[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
-
-        let status = SecItemAdd(attributes as CFDictionary, nil)
-        guard status == errSecSuccess else {
-            throw KeychainError.unexpectedStatus(status)
-        }
+        var attrs = query
+        attrs[kSecValueData as String] = data
+        attrs[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
+        SecItemAdd(attrs as CFDictionary, nil)
     }
 
-    private func read(account: String) -> Data? {
+    func loadSessionJSON() -> String? {
         let query: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
             kSecAttrService as String: service,
-            kSecAttrAccount as String: account,
+            kSecAttrAccount as String: sessionAccount,
             kSecReturnData as String: true,
             kSecMatchLimit as String: kSecMatchLimitOne,
         ]
         var result: AnyObject?
-        let status = SecItemCopyMatching(query as CFDictionary, &result)
-        guard status == errSecSuccess else { return nil }
-        return result as? Data
+        guard SecItemCopyMatching(query as CFDictionary, &result) == errSecSuccess,
+              let data = result as? Data else {
+            return nil
+        }
+        return String(data: data, encoding: .utf8)
     }
 
-    private func delete(account: String) {
+    func clearSession() {
         let query: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
             kSecAttrService as String: service,
-            kSecAttrAccount as String: account,
+            kSecAttrAccount as String: sessionAccount,
         ]
         SecItemDelete(query as CFDictionary)
     }
@@ -427,873 +307,177 @@ actor KeychainVault {
 `,
   },
   {
-    path: 'Appleseum/Core/AppleStoreClient.swift',
-    folder: 'Appleseum/Core',
-    name: 'AppleStoreClient.swift',
+    path: 'Appleseum/Bridge/AppleseumCoreBridge.swift',
+    folder: 'Appleseum/Bridge',
+    name: 'AppleseumCoreBridge.swift',
     language: 'swift',
-    summary: 'Рабочий клиент авторизации (bag.xml, ручной 302 POST redirect, 2FA, cookies, Anisette v3), поиска, покупки и скачивания .ipa с sinfs.',
+    summary: 'Swift 6 обёртка над реальными C-функциями libappleseum.a (GrandSlam SRP-6a, 2FA, ph2.itunes, appleseum-store, applekit/ipa).',
     content: `import Foundation
 
-enum AppleStoreError: LocalizedError {
-    case twoFactorRequired(String)
-    case missingSession
-    case invalidCredentials
-    case licenseRequired
-    case httpError(endpoint: String, statusCode: Int, snippet: String)
-    case unexpectedResponse(endpoint: String, statusCode: Int, contentType: String, snippet: String)
-    case storeError(String)
+struct EngineCallError: LocalizedError {
+    let code: String
+    let message: String
 
     var errorDescription: String? {
-        switch self {
-        case .twoFactorRequired(let msg):
-            return msg.isEmpty ? "Введите 6-значный код двухфакторной аутентификации (2FA)." : msg
-        case .missingSession:
-            return "Войдите в Apple Account во вкладке «Аккаунт»."
-        case .invalidCredentials:
-            return "Укажите корректный Apple ID и пароль."
-        case .licenseRequired:
-            return "Сначала получите бесплатную лицензию на это приложение для вашего аккаунта."
-        case .httpError(let endpoint, let code, let snippet):
-            let extra = snippet.isEmpty ? "" : " — \\(snippet)"
-            return "Apple вернул HTTP \\(code) от \\(endpoint)\\(extra)"
-        case .unexpectedResponse(let endpoint, let code, let contentType, let snippet):
-            let preview = snippet.isEmpty ? "пустое тело ответа" : snippet
-            return "Не plist-ответ от \\(endpoint) (HTTP \\(code), \\(contentType)): \\(preview)"
-        case .storeError(let message):
-            return message
+        switch code {
+        case "two_factor_required":
+            return "Apple запросил 6-значный код подтверждения (2FA)."
+        case "credentials_rejected":
+            return "Неверный Apple ID или пароль."
+        case "password_rejected":
+            return "Пароль отклонён Apple."
+        case "verification_code_rejected":
+            return "Неверный код подтверждения 2FA. Попробуйте снова."
+        case "verification_expired":
+            return "Время ожидания кода 2FA истекло. Начните вход заново."
+        case "device_verification_required":
+            return "Требуется подтверждение устройства со стороны Apple (\\(message))."
+        case "denied":
+            return "Доступ отклонён сервером Apple (403): \\(message)"
+        case "unavailable":
+            return "Сервер Apple временно недоступен: \\(message)"
+        case "purchase_auth_required":
+            return "Для загрузки истории покупок требуется повторный вход в аккаунт."
+        default:
+            return message.isEmpty ? "Ошибка движка (\\(code))." : message
         }
     }
 }
 
-/// Запрещает URLSession автоматически менять POST на GET при HTTP 301/302/307/308 редиректах Apple.
-private final class NoRedirectDelegate: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
-    func urlSession(
-        _ session: URLSession,
-        task: URLSessionTask,
-        willPerformHTTPRedirection response: HTTPURLResponse,
-        newRequest request: URLRequest,
-        completionHandler: @escaping @Sendable (URLRequest?) -> Void
-    ) {
-        completionHandler(nil)
-    }
-}
-
-/// Порт протокола авторизации и загрузки из hyperion-cs/appleseum и ipatool.
-actor AppleStoreClient {
-    private let vault: KeychainVault
-    private let cookieStorage: HTTPCookieStorage
-    private let session: URLSession
-    private let delegate = NoRedirectDelegate()
-
-    private let userAgent = "Configurator/2.17 (Macintosh; OS X 15.2; 24C101) AppleWebKit/0620.1.16.11.6"
-    private let itunesUserAgent = "iTunes/12.13.4 (Macintosh; OS X 15.2; 24C101) AppleWebKit/0620.1.16.11.6"
-
-    private var onDiagnostic: (@Sendable (String) -> Void)?
-
-    init(vault: KeychainVault) {
-        self.vault = vault
-        let jar = HTTPCookieStorage()
-        jar.cookieAcceptPolicy = .always
-        self.cookieStorage = jar
-
-        let config = URLSessionConfiguration.ephemeral
-        config.httpCookieStorage = jar
-        config.httpShouldSetCookies = true
-        config.httpCookieAcceptPolicy = .always
-        config.timeoutIntervalForRequest = 30
-        config.timeoutIntervalForResource = 120
-        self.session = URLSession(configuration: config, delegate: delegate, delegateQueue: nil)
+/// Вызывает настоящий, неизменённый движок hyperion-cs/appleseum (v1.2.1) из libappleseum.a.
+enum AppleseumCoreBridge {
+    private static func consumeCString(_ ptr: UnsafeMutablePointer<CChar>?) -> String {
+        guard let ptr else { return #"{"ok":false,"code":"null_response","error":"empty C response"}"# }
+        defer { Appleseum_Free(ptr) }
+        return String(cString: ptr)
     }
 
-    func setDiagnosticHandler(_ handler: @escaping @Sendable (String) -> Void) {
-        self.onDiagnostic = handler
-    }
-
-    private func log(_ text: String) {
-        onDiagnostic?(text)
-    }
-
-    func restoreSession() async -> AppleAccountSession? {
-        guard let saved = await vault.loadSession() else { return nil }
-        for serialized in saved.cookies {
-            if let cookie = serialized.toHTTPCookie() {
-                cookieStorage.setCookie(cookie)
-            }
+    private static func decodeRawJSON(_ json: String) throws -> [String: Any] {
+        guard let data = json.data(using: .utf8),
+              let obj = try JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+            throw EngineCallError(code: "decode_error", message: json)
         }
-        return saved
+        return obj
     }
 
-    func loadGUID() async -> String {
-        await vault.loadOrCreateGUID()
-    }
-
-    func saveAnisetteURL(_ rawURL: String) async {
-        await vault.saveAnisetteURL(rawURL)
-    }
-
-    func loadAnisetteURL() async -> String {
-        await vault.loadAnisetteURL()
-    }
-
-    // MARK: - Sign In (bag.xml -> native/fast/ -> MZFinance fallback + redirect-safe POST)
-
-    func signIn(
-        email: String,
-        password: String,
-        twoFactorCode: String?,
-        storefrontHint: String
-    ) async throws -> AppleAccountSession {
-        let trimmedEmail = email.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmedEmail.isEmpty, !password.isEmpty else {
-            throw AppleStoreError.invalidCredentials
+    private static func decodeResult<T: Decodable>(_ json: String, as type: T.Type) throws -> T {
+        guard let data = json.data(using: .utf8) else {
+            throw EngineCallError(code: "decode_error", message: "invalid UTF-8")
         }
-
-        let guid = await vault.loadOrCreateGUID()
-        let cleanedCode = twoFactorCode?.filter(\\.isNumber)
-        let isTwoFactorAttempt = !(cleanedCode ?? "").isEmpty
-
-        let anisetteHeaders = await fetchAnisetteHeaders(guid: guid)
-        let bagAuthURL = await resolveAuthenticateURLFromBag(guid: guid, anisette: anisetteHeaders)
-
-        var candidates: [String] = []
-        if let bagAuthURL {
-            candidates.append(ensureTrailingSlashIfNativeFast(bagAuthURL))
+        let env = try JSONDecoder().decode(EngineEnvelope<T>.self, from: data)
+        guard env.ok else {
+            throw EngineCallError(code: env.code ?? "error", message: env.error ?? "")
         }
-        candidates.append("https://auth.itunes.apple.com/auth/v1/native/fast/")
-        candidates.append("https://buy.itunes.apple.com/WebObjects/MZFinance.woa/wa/authenticate?guid=\\(guid)")
-        candidates.append("https://p25-buy.itunes.apple.com/WebObjects/MZFinance.woa/wa/authenticate?guid=\\(guid)")
-
-        // Удаляем дубликаты с сохранением порядка
-        var seen = Set<String>()
-        let endpoints = candidates.filter { seen.insert($0).inserted }
-
-        var payload: [String: Any] = [
-            "appleId": trimmedEmail,
-            "attempt": isTwoFactorAttempt ? "2" : "4",
-            "createSession": "true",
-            "guid": guid,
-            "password": isTwoFactorAttempt ? (password + (cleanedCode ?? "")) : password,
-            "rmp": "0",
-            "why": "signIn",
-        ]
-        if let anisetteHeaders {
-            if let md = anisetteHeaders["X-Apple-I-MD"] { payload["kbsync"] = md }
+        guard let payload = env.data else {
+            throw EngineCallError(code: "missing_data", message: "Движок не вернул данные.")
         }
+        return payload
+    }
 
-        let bodyData = try PropertyListSerialization.data(fromPropertyList: payload, format: .xml, options: 0)
-        var lastError: Error?
+    private static func withMutableCString<R>(_ string: String, _ body: (UnsafeMutablePointer<CChar>?) -> R) -> R {
+        let dup = strdup(string)
+        defer { free(dup) }
+        return body(dup)
+    }
 
-        for endpointString in endpoints {
-            guard let endpointURL = URL(string: endpointString) else { continue }
-            do {
-                log("POST \\(endpointURL.host ?? "")\\(endpointURL.path)")
-                let (data, response, finalURL) = try await postPlistFollowingRedirects(
-                    to: endpointURL,
-                    body: bodyData,
-                    storefront: storefrontHint,
-                    anisette: anisetteHeaders,
-                    userAgent: endpointString.contains("native/fast") ? userAgent : itunesUserAgent
+    static func initialize(dataDir: String) async throws {
+        try await Task.detached(priority: .userInitiated) {
+            let raw = withMutableCString(dataDir) { consumeCString(Appleseum_Init($0)) }
+            let dict = try decodeRawJSON(raw)
+            if (dict["ok"] as? Bool) != true {
+                throw EngineCallError(
+                    code: (dict["code"] as? String) ?? "init_failed",
+                    message: (dict["error"] as? String) ?? ""
                 )
+            }
+        }.value
+    }
 
-                let contentType = response.value(forHTTPHeaderField: "Content-Type") ?? "unknown"
-                log("Ответ HTTP \\(response.statusCode) · \\(contentType) · \\(data.count) байт")
-
-                if response.statusCode == 204 || data.isEmpty {
-                    lastError = AppleStoreError.unexpectedResponse(
-                        endpoint: finalURL.host ?? endpointURL.host ?? endpointString,
-                        statusCode: response.statusCode,
-                        contentType: contentType,
-                        snippet: "Apple вернул пустой ответ. Возможно, требуется собственный Anisette v3 сервер или другой endpoint."
-                    )
-                    continue
+    static func signIn(email: String, password: String, code: String) async throws -> (account: AppleAccountInfo, sessionJSON: String) {
+        try await Task.detached(priority: .userInitiated) {
+            let raw = withMutableCString(email) { e in
+                withMutableCString(password) { p in
+                    withMutableCString(code) { c in
+                        consumeCString(Appleseum_SignIn(e, p, c))
+                    }
                 }
-
-                if response.statusCode >= 400 {
-                    let snippet = Self.makeSnippet(data)
-                    lastError = AppleStoreError.httpError(
-                        endpoint: finalURL.host ?? endpointString,
-                        statusCode: response.statusCode,
-                        snippet: snippet
-                    )
-                    continue
-                }
-
-                guard let plist = Self.parsePlistDictionary(from: data) else {
-                    lastError = AppleStoreError.unexpectedResponse(
-                        endpoint: finalURL.host ?? endpointString,
-                        statusCode: response.statusCode,
-                        contentType: contentType,
-                        snippet: Self.makeSnippet(data)
-                    )
-                    continue
-                }
-
-                let failureType = Self.stringValue(plist["failureType"])
-                let customerMessage = Self.stringValue(plist["customerMessage"])
-                let dialog = plist["dialog"] as? [String: Any]
-                let dialogMessage = Self.stringValue(dialog?["message"])
-                let dialogExplanation = Self.stringValue(dialog?["explanation"])
-
-                // 2FA detection (точные сигналы Apple CommerceKit)
-                let looksLike2FA =
-                    customerMessage == "MZFinance.BadLogin.Configurator_message" ||
-                    failureType == "5002" ||
-                    failureType == "2042" ||
-                    (!isTwoFactorAttempt && failureType == "" && plist["passwordToken"] == nil) ||
-                    dialogMessage.lowercased().contains("verification code") ||
-                    dialogMessage.lowercased().contains("код проверки") ||
-                    dialogExplanation.lowercased().contains("verification code")
-
-                if failureType == "2034" {
-                    throw AppleStoreError.storeError("Сессия истекла (2034). Повторите вход.")
-                }
-
-                if let token = plist["passwordToken"] as? String,
-                   !token.isEmpty,
-                   let dsid = Self.stringValueOptional(plist["dsPersonId"]) {
-                    let resolvedStorefront =
-                        response.value(forHTTPHeaderField: "x-set-apple-store-front") ??
-                        storefrontHint
-
-                    let pod = response.value(forHTTPHeaderField: "pod")
-                        ?? Self.extractPod(from: finalURL.host)
-                        ?? "25"
-
-                    let podHost = "p\\(pod)-buy.itunes.apple.com"
-                    let accountInfo = plist["accountInfo"] as? [String: Any]
-                    let address = accountInfo?["address"] as? [String: Any]
-                    let firstName = Self.stringValue(address?["firstName"])
-                    let lastName = Self.stringValue(address?["lastName"])
-                    let fullName = [firstName, lastName].filter { !$0.isEmpty }.joined(separator: " ")
-
-                    let savedCookies = (cookieStorage.cookies ?? []).compactMap(SerializedCookie.init)
-                    let session = AppleAccountSession(
-                        appleIDEmail: trimmedEmail,
-                        accountName: fullName.isEmpty ? trimmedEmail : fullName,
-                        dsid: dsid,
-                        storefront: resolvedStorefront,
-                        passwordToken: token,
-                        podHost: podHost,
-                        authEndpointUsed: finalURL.absoluteString,
-                        guid: guid,
-                        cookies: savedCookies,
-                        createdAt: Date()
-                    )
-                    try await vault.saveSession(session)
-                    log("Успешный вход: DSID \\(dsid), pod=\\(podHost)")
-                    return session
-                }
-
-                if looksLike2FA {
-                    let msg = !dialogExplanation.isEmpty
-                        ? dialogExplanation
-                        : "Apple запросил 6-значный код подтверждения (2FA). Введите его и нажмите «Подтвердить 2FA»."
-                    log("Запрошен 2FA: \\(customerMessage.isEmpty ? failureType : customerMessage)")
-                    throw AppleStoreError.twoFactorRequired(msg)
-                }
-
-                let readable = [customerMessage, dialogMessage, dialogExplanation]
-                    .filter { !$0.isEmpty }
-                    .joined(separator: " — ")
-                throw AppleStoreError.storeError(
-                    readable.isEmpty ? "Отказ входа (failureType=\\(failureType))." : readable
+            }
+            let dict = try decodeRawJSON(raw)
+            guard (dict["ok"] as? Bool) == true else {
+                throw EngineCallError(
+                    code: (dict["code"] as? String) ?? "error",
+                    message: (dict["error"] as? String) ?? ""
                 )
-            } catch let error as AppleStoreError {
-                if case .twoFactorRequired = error { throw error }
-                if case .storeError = error { throw error }
-                lastError = error
-            } catch {
-                log("Ошибка сети: \\(error.localizedDescription)")
-                lastError = error
             }
-        }
-
-        throw lastError ?? AppleStoreError.storeError("Не удалось подключиться к серверам авторизации Apple.")
+            let accountData = try JSONSerialization.data(withJSONObject: dict["data"] ?? [:])
+            let account = try JSONDecoder().decode(AppleAccountInfo.self, from: accountData)
+            let sessionData = try JSONSerialization.data(withJSONObject: dict["session"] ?? [:])
+            let sessionJSON = String(data: sessionData, encoding: .utf8) ?? "{}"
+            return (account, sessionJSON)
+        }.value
     }
 
-    // MARK: - App Store Search (работает сразу даже без входа)
-
-    func searchApps(term: String, countryCode: String) async throws -> [StoreSearchItem] {
-        let trimmed = term.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { return [] }
-
-        var components = URLComponents(string: "https://itunes.apple.com/search")!
-        components.queryItems = [
-            URLQueryItem(name: "term", value: trimmed),
-            URLQueryItem(name: "country", value: countryCode.lowercased()),
-            URLQueryItem(name: "entity", value: "software,iPadSoftware"),
-            URLQueryItem(name: "limit", value: "25"),
-        ]
-
-        let (data, response) = try await URLSession.shared.data(from: components.url!)
-        guard let http = response as? HTTPURLResponse, (200...299).contains(http.statusCode) else {
-            throw AppleStoreError.storeError("Не удалось выполнить поиск в App Store.")
-        }
-
-        struct SearchResponse: Decodable {
-            let results: [StoreSearchItem]
-        }
-        return try JSONDecoder().decode(SearchResponse.self, from: data).results
+    static func restoreSession(sessionJSON: String) async throws -> AppleAccountInfo {
+        try await Task.detached(priority: .userInitiated) {
+            let raw = withMutableCString(sessionJSON) { consumeCString(Appleseum_RestoreSession($0)) }
+            return try decodeResult(raw, as: AppleAccountInfo.self)
+        }.value
     }
 
-    // MARK: - Acquire Free License (buyProduct)
-
-    func purchaseFreeApp(adamId: Int64) async throws {
-        guard let account = await vault.loadSession() else {
-            throw AppleStoreError.missingSession
-        }
-
-        let anisette = await fetchAnisetteHeaders(guid: account.guid)
-        let endpoint = URL(string: "https://\\(account.podHost)/WebObjects/MZBuy.woa/wa/buyProduct")!
-        let payload: [String: Any] = [
-            "appExtVrsId": "0",
-            "hasAskedToFulfillPreorder": "true",
-            "buyWithoutAuthorization": "true",
-            "hasDoneAgeCheck": "true",
-            "guid": account.guid,
-            "needDiv": "0",
-            "origPage": "Software-\\(adamId)",
-            "origPageLocation": "Buy",
-            "price": "0",
-            "pricingParameters": "STDQ",
-            "productType": "C",
-            "salableAdamId": "\\(adamId)",
-        ]
-
-        let body = try PropertyListSerialization.data(fromPropertyList: payload, format: .xml, options: 0)
-        let (data, response, _) = try await postPlistFollowingRedirects(
-            to: endpoint,
-            body: body,
-            storefront: account.storefront,
-            anisette: anisette,
-            userAgent: userAgent,
-            authSession: account
-        )
-
-        guard let plist = Self.parsePlistDictionary(from: data) else {
-            throw AppleStoreError.unexpectedResponse(
-                endpoint: endpoint.host ?? "MZBuy",
-                statusCode: response.statusCode,
-                contentType: response.value(forHTTPHeaderField: "Content-Type") ?? "unknown",
-                snippet: Self.makeSnippet(data)
-            )
-        }
-
-        let status = plist["status"] as? Int
-        if status == 0 {
-            log("Лицензия успешно добавлена на аккаунт для adamId=\\(adamId)")
-            return
-        }
-
-        let message = Self.stringValue(plist["customerMessage"])
-        let failure = Self.stringValue(plist["failureType"])
-        if failure == "2059" || message.lowercased().contains("already") {
-            return
-        }
-        throw AppleStoreError.storeError(
-            message.isEmpty ? "Не удалось получить лицензию (status=\\(status ?? -1), failureType=\\(failure))." : message
-        )
+    static func signOut() async {
+        await Task.detached(priority: .utility) {
+            _ = consumeCString(Appleseum_SignOut())
+        }.value
     }
 
-    // MARK: - Download IPA URL + sinfs + metadata (volumeStoreDownloadProduct)
+    static func listCatalog() async throws -> [AccountPurchase] {
+        try await Task.detached(priority: .userInitiated) {
+            let raw = consumeCString(Appleseum_ListCatalog())
+            return try decodeResult(raw, as: [AccountPurchase].self)
+        }.value
+    }
 
-    func requestDownloadPayload(
-        adamId: Int64,
-        externalVersionId: String? = nil
-    ) async throws -> StoreDownloadPayload {
-        guard let account = await vault.loadSession() else {
-            throw AppleStoreError.missingSession
-        }
+    static func listVersions(appId: Int64) async throws -> VersionListResult {
+        try await Task.detached(priority: .userInitiated) {
+            let raw = consumeCString(Appleseum_ListVersions(appId))
+            return try decodeResult(raw, as: VersionListResult.self)
+        }.value
+    }
 
-        let anisette = await fetchAnisetteHeaders(guid: account.guid)
-        let endpoint = URL(string: "https://\\(account.podHost)/WebObjects/MZFinance.woa/wa/volumeStoreDownloadProduct?guid=\\(account.guid)")!
-        var payload: [String: Any] = [
-            "creditDisplay": "",
-            "guid": account.guid,
-            "salableAdamId": "\\(adamId)",
-        ]
-        if let externalVersionId, !externalVersionId.isEmpty {
-            payload["externalVersionId"] = externalVersionId
-        }
-
-        let body = try PropertyListSerialization.data(fromPropertyList: payload, format: .xml, options: 0)
-        log("Запрос ссылки IPA для adamId=\\(adamId)")
-
-        let (data, response, _) = try await postPlistFollowingRedirects(
-            to: endpoint,
-            body: body,
-            storefront: account.storefront,
-            anisette: anisette,
-            userAgent: userAgent,
-            authSession: account
-        )
-
-        guard let plist = Self.parsePlistDictionary(from: data) else {
-            throw AppleStoreError.unexpectedResponse(
-                endpoint: endpoint.host ?? "MZFinance",
-                statusCode: response.statusCode,
-                contentType: response.value(forHTTPHeaderField: "Content-Type") ?? "unknown",
-                snippet: Self.makeSnippet(data)
-            )
-        }
-
-        let failureType = Self.stringValue(plist["failureType"])
-        let customerMessage = Self.stringValue(plist["customerMessage"])
-        if failureType == "9610" {
-            throw AppleStoreError.licenseRequired
-        }
-        if failureType == "2034" {
-            throw AppleStoreError.storeError("Сессия истекла (2034). Выполните вход заново.")
-        }
-
-        guard let songList = plist["songList"] as? [[String: Any]],
-              let first = songList.first,
-              let urlString = first["URL"] as? String,
-              let downloadURL = URL(string: urlString) else {
-            throw AppleStoreError.storeError(
-                customerMessage.isEmpty ? "Apple не вернул ссылку на .ipa (failureType=\\(failureType))." : customerMessage
-            )
-        }
-
-        // Извлекаем sinfs для replicateSinf (SC_Info/*.sinf)
-        var sinfs: [(id: Int, data: Data)] = []
-        if let rawSinfs = first["sinfs"] as? [[String: Any]] {
-            for item in rawSinfs {
-                if let sinfId = item["id"] as? Int, let sinfData = item["sinf"] as? Data {
-                    sinfs.append((id: sinfId, data: sinfData))
+    static func downloadIPA(appId: Int64, versionId: String, outPath: String) async throws -> String {
+        try await Task.detached(priority: .userInitiated) {
+            let raw = withMutableCString(versionId) { v in
+                withMutableCString(outPath) { p in
+                    consumeCString(Appleseum_DownloadIPA(appId, v, p))
                 }
             }
-        }
-
-        // Извлекаем iTunesMetadata.plist (очищая чувствительный passwordToken)
-        var metadataData: Data?
-        if var metadata = first["metadata"] as? [String: Any] {
-            metadata["apple-id"] = account.appleIDEmail
-            metadata["userName"] = account.appleIDEmail
-            metadata.removeValue(forKey: "passwordToken")
-            metadataData = try? PropertyListSerialization.data(fromPropertyList: metadata, format: .xml, options: 0)
-        }
-
-        log("Получена ссылка CDN · sinfs=\\(sinfs.count)")
-        return StoreDownloadPayload(downloadURL: downloadURL, metadataPlistData: metadataData, sinfs: sinfs)
+            return try decodeResult(raw, as: String.self)
+        }.value
     }
 
-    func downloadFile(from url: URL) async throws -> URL {
-        let (tempURL, response) = try await URLSession.shared.download(from: url)
-        guard let http = response as? HTTPURLResponse, (200...299).contains(http.statusCode) else {
-            throw AppleStoreError.storeError("Ошибка скачивания файла .ipa с CDN Apple.")
-        }
-        return tempURL
+    static func inspectIPA(path: String) async throws -> IPADetails {
+        try await Task.detached(priority: .userInitiated) {
+            let raw = withMutableCString(path) { consumeCString(Appleseum_InspectIPA($0)) }
+            return try decodeResult(raw, as: IPADetails.self)
+        }.value
     }
 
-    func signOut() async {
-        await vault.clearSession()
-        cookieStorage.cookies?.forEach { cookieStorage.deleteCookie($0) }
-    }
-
-    // MARK: - Helpers (Bag, Redirect-safe POST, Anisette, Plist Parsing)
-
-    private func resolveAuthenticateURLFromBag(guid: String, anisette: [String: String]?) async -> String? {
-        guard let bagURL = URL(string: "https://init.itunes.apple.com/bag.xml?guid=\\(guid)") else { return nil }
-        var request = URLRequest(url: bagURL)
-        request.setValue(userAgent, forHTTPHeaderField: "User-Agent")
-        request.setValue("application/xml, */*", forHTTPHeaderField: "Accept")
-        if let anisette {
-            for (k, v) in anisette { request.setValue(v, forHTTPHeaderField: k) }
-        }
-        guard let (data, response) = try? await session.data(for: request),
-              let http = response as? HTTPURLResponse,
-              (200...299).contains(http.statusCode),
-              let plist = Self.parsePlistDictionary(from: data),
-              let urlBag = plist["urlBag"] as? [String: Any],
-              let authURL = urlBag["authenticateAccount"] as? String else {
-            log("bag.xml недоступен, используем резервные адреса")
-            return nil
-        }
-        log("bag.xml -> \\(authURL)")
-        return authURL
-    }
-
-    private func postPlistFollowingRedirects(
-        to initialURL: URL,
-        body: Data,
-        storefront: String,
-        anisette: [String: String]?,
-        userAgent: String,
-        authSession: AppleAccountSession? = nil
-    ) async throws -> (Data, HTTPURLResponse, URL) {
-        var currentURL = initialURL
-        for _ in 0..<5 {
-            var request = URLRequest(url: currentURL)
-            request.httpMethod = "POST"
-            request.httpBody = body
-            request.setValue("application/x-apple-plist", forHTTPHeaderField: "Content-Type")
-            request.setValue("application/x-apple-plist, text/xml, */*", forHTTPHeaderField: "Accept")
-            request.setValue(userAgent, forHTTPHeaderField: "User-Agent")
-            request.setValue(storefront, forHTTPHeaderField: "X-Apple-Store-Front")
-
-            if let authSession {
-                request.setValue(authSession.dsid, forHTTPHeaderField: "X-Dsid")
-                request.setValue(authSession.dsid, forHTTPHeaderField: "iCloud-DSID")
-                request.setValue(authSession.passwordToken, forHTTPHeaderField: "X-Token")
-            }
-
-            if let anisette {
-                for (k, v) in anisette {
-                    request.setValue(v, forHTTPHeaderField: k)
+    static func unbindIPA(srcPath: String, dstPath: String) async throws -> IPADetails {
+        try await Task.detached(priority: .userInitiated) {
+            let raw = withMutableCString(srcPath) { s in
+                withMutableCString(dstPath) { d in
+                    consumeCString(Appleseum_UnbindIPA(s, d))
                 }
             }
-
-            let (data, rawResponse) = try await session.data(for: request)
-            guard let http = rawResponse as? HTTPURLResponse else {
-                throw AppleStoreError.storeError("Неверный HTTP-ответ.")
-            }
-
-            if (301...308).contains(http.statusCode),
-               let location = http.value(forHTTPHeaderField: "Location"),
-               let nextURL = URL(string: location, relativeTo: currentURL)?.absoluteURL {
-                log("Редирект \\(http.statusCode) -> \\(nextURL.host ?? "")\\(nextURL.path)")
-                currentURL = nextURL
-                continue
-            }
-
-            return (data, http, currentURL)
-        }
-        throw AppleStoreError.storeError("Слишком много HTTP-редиректов от Apple.")
+            return try decodeResult(raw, as: IPADetails.self)
+        }.value
     }
 
-    private func fetchAnisetteHeaders(guid: String) async -> [String: String]? {
-        let raw = await vault.loadAnisetteURL()
-        guard !raw.isEmpty, let url = URL(string: raw) else { return nil }
-        do {
-            var request = URLRequest(url: url)
-            request.timeoutInterval = 10
-            let (data, response) = try await URLSession.shared.data(for: request)
-            guard let http = response as? HTTPURLResponse, (200...299).contains(http.statusCode),
-                  let dict = try JSONSerialization.jsonObject(with: data) as? [String: String] else {
-                log("Anisette сервер вернул неожиданный ответ")
-                return nil
-            }
-            log("Загружены Anisette-заголовки (\\(dict.count)) для guid=\\(guid)")
-            return dict
-        } catch {
-            log("Anisette недоступен: \\(error.localizedDescription)")
-            return nil
-        }
-    }
-
-    private func ensureTrailingSlashIfNativeFast(_ raw: String) -> String {
-        if raw.contains("/auth/v1/native/fast"), !raw.contains("?"), !raw.hasSuffix("/") {
-            return raw + "/"
-        }
-        return raw
-    }
-
-    private static func parsePlistDictionary(from data: Data) -> [String: Any]? {
-        if let direct = try? PropertyListSerialization.propertyList(from: data, options: [], format: nil) as? [String: Any] {
-            return direct
-        }
-        // На случай если Apple обернул <plist>...</plist> с ведущими пробелами или комментариями
-        if let text = String(data: data, encoding: .utf8),
-           let start = text.range(of: "<plist"),
-           let end = text.range(of: "</plist>") {
-            let slice = "<?xml version=\\"1.0\\" encoding=\\"UTF-8\\"?>" + text[start.lowerBound..<end.upperBound]
-            if let sliceData = slice.data(using: .utf8),
-               let parsed = try? PropertyListSerialization.propertyList(from: sliceData, options: [], format: nil) as? [String: Any] {
-                return parsed
-            }
-        }
-        return nil
-    }
-
-    private static func makeSnippet(_ data: Data) -> String {
-        guard let text = String(data: data, encoding: .utf8) else { return "" }
-        let collapsed = text
-            .replacingOccurrences(of: "\\n", with: " ")
-            .replacingOccurrences(of: "\\r", with: " ")
-            .replacingOccurrences(of: "\\t", with: " ")
-            .trimmingCharacters(in: .whitespacesAndNewlines)
-        return String(collapsed.prefix(200))
-    }
-
-    private static func stringValue(_ raw: Any?) -> String {
-        stringValueOptional(raw) ?? ""
-    }
-
-    private static func stringValueOptional(_ raw: Any?) -> String? {
-        if let str = raw as? String { return str }
-        if let num = raw as? NSNumber { return num.stringValue }
-        return nil
-    }
-
-    private static func extractPod(from host: String?) -> String? {
-        guard let host, host.hasPrefix("p"), let dash = host.firstIndex(of: "-") else { return nil }
-        let digits = host[host.index(after: host.startIndex)..<dash]
-        return digits.allSatisfy(\\.isNumber) ? String(digits) : nil
-    }
-}
-`,
-  },
-  {
-    path: 'Appleseum/Core/IPAPackageManager.swift',
-    folder: 'Appleseum/Core',
-    name: 'IPAPackageManager.swift',
-    language: 'swift',
-    summary: 'Реальный импорт, парсинг Info.plist, удаление iTunesMetadata.plist и инъекция SC_Info/*.sinf через ZIPFoundation.',
-    content: `import Foundation
-import CryptoKit
-import ZIPFoundation
-
-struct IPAMetadataInfo: Sendable {
-    let displayName: String
-    let bundleIdentifier: String
-    let version: String
-    let minimumOSVersion: String
-    let executableName: String
-    let fileSizeBytes: Int64
-    let sha256Hex: String
-    let containsPersonalMetadata: Bool
-    let containsSinf: Bool
-}
-
-enum IPAPackageError: LocalizedError {
-    case unreadableArchive
-    case invalidZipArchive
-    case missingAppBundle
-
-    var errorDescription: String? {
-        switch self {
-        case .unreadableArchive: return "Не удалось открыть файл .ipa."
-        case .invalidZipArchive: return "Файл не является корректным ZIP/IPA архивом."
-        case .missingAppBundle: return "Внутри архива не найдена папка Payload/*.app/Info.plist."
-        }
-    }
-}
-
-/// Полноценный менеджер .ipa на базе ZIPFoundation:
-/// - Чтение реального Payload/<App>.app/Info.plist
-/// - Инъекция SC_Info/*.sinf (replicateSinf) и iTunesMetadata.plist при экспорте с аккаунта
-/// - Настоящее удаление iTunesMetadata.plist и ZipMetadata.plist для портативного архива
-actor IPAPackageManager {
-    private let storageDirectory: URL
-
-    init() {
-        let docs = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
-        storageDirectory = docs.appendingPathComponent("AppleseumIPA", isDirectory: true)
-        try? FileManager.default.createDirectory(at: storageDirectory, withIntermediateDirectories: true)
-    }
-
-    func destinationURL(for id: UUID, displayName: String) -> URL {
-        let sanitized = displayName
-            .replacingOccurrences(of: "/", with: "-")
-            .replacingOccurrences(of: ":", with: "-")
-            .trimmingCharacters(in: .whitespacesAndNewlines)
-        let baseName = sanitized.isEmpty ? id.uuidString : sanitized
-        return storageDirectory.appendingPathComponent("\\(baseName)-\\(id.uuidString.prefix(8)).ipa")
-    }
-
-    func processArchive(
-        sourceURL: URL,
-        id: UUID,
-        fallbackName: String,
-        policy: IPAExportPolicy,
-        injectedMetadata: Data? = nil,
-        injectedSinfs: [(id: Int, data: Data)] = []
-    ) throws -> (finalURL: URL, info: IPAMetadataInfo) {
-        let destURL = destinationURL(for: id, displayName: fallbackName)
-        if FileManager.default.fileExists(atPath: destURL.path) {
-            try FileManager.default.removeItem(at: destURL)
-        }
-        try FileManager.default.copyItem(at: sourceURL, to: destURL)
-
-        let archive: Archive
-        do {
-            archive = try Archive(url: destURL, accessMode: .update)
-        } catch {
-            throw IPAPackageError.invalidZipArchive
-        }
-
-        // 1. Поиск Payload/<App>.app/Info.plist
-        guard let infoEntry = archive.first(where: { entry in
-            let parts = entry.path.split(separator: "/")
-            return parts.count == 3 && parts[0] == "Payload" && parts[1].hasSuffix(".app") && parts[2] == "Info.plist"
-        }) else {
-            throw IPAPackageError.missingAppBundle
-        }
-
-        let appDir = infoEntry.path.replacingOccurrences(of: "/Info.plist", with: "")
-        let infoData = try extractData(from: infoEntry, in: archive)
-        let infoPlist = (try? PropertyListSerialization.propertyList(from: infoData, options: [], format: nil)) as? [String: Any] ?? [:]
-
-        let displayName = (infoPlist["CFBundleDisplayName"] as? String)
-            ?? (infoPlist["CFBundleName"] as? String)
-            ?? fallbackName
-        let bundleId = (infoPlist["CFBundleIdentifier"] as? String) ?? "unknown.bundle"
-        let version = (infoPlist["CFBundleShortVersionString"] as? String)
-            ?? (infoPlist["CFBundleVersion"] as? String)
-            ?? "1.0"
-        let minOS = (infoPlist["MinimumOSVersion"] as? String) ?? "—"
-        let executable = (infoPlist["CFBundleExecutable"] as? String) ?? ""
-
-        // 2. Политика метаданных и sinfs
-        if policy == .portableClean {
-            // Реальное удаление личных метаданных из ZIP архива
-            for entryPath in ["iTunesMetadata.plist", "META-INF/com.apple.ZipMetadata.plist"] {
-                if let entry = archive[entryPath] {
-                    try archive.remove(entry)
-                }
-            }
-        } else {
-            if let injectedMetadata {
-                if let existing = archive["iTunesMetadata.plist"] {
-                    try archive.remove(existing)
-                }
-                try addEntry(path: "iTunesMetadata.plist", data: injectedMetadata, to: archive)
-            }
-
-            if !injectedSinfs.isEmpty {
-                try replicateSinfs(injectedSinfs, appDir: appDir, executableName: executable, in: archive)
-            }
-        }
-
-        let hasPersonalMetadata = archive["iTunesMetadata.plist"] != nil
-        let hasSinf = archive.contains(where: { $0.path.contains("/SC_Info/") && $0.path.hasSuffix(".sinf") })
-
-        let attrs = try FileManager.default.attributesOfItem(atPath: destURL.path)
-        let size = (attrs[.size] as? Int64) ?? 0
-        let sha256 = try computeSHA256(of: destURL)
-
-        return (
-            destURL,
-            IPAMetadataInfo(
-                displayName: displayName,
-                bundleIdentifier: bundleId,
-                version: version,
-                minimumOSVersion: minOS,
-                executableName: executable,
-                fileSizeBytes: size,
-                sha256Hex: sha256,
-                containsPersonalMetadata: hasPersonalMetadata,
-                containsSinf: hasSinf
-            )
-        )
-    }
-
-    /// Очистка уже импортированного .ipa от iTunesMetadata.plist и ZipMetadata.plist.
-    func stripPersonalMetadata(at url: URL) throws -> (fileSizeBytes: Int64, sha256Hex: String) {
-        let archive = try Archive(url: url, accessMode: .update)
-        for entryPath in ["iTunesMetadata.plist", "META-INF/com.apple.ZipMetadata.plist"] {
-            if let entry = archive[entryPath] {
-                try archive.remove(entry)
-            }
-        }
-        let attrs = try FileManager.default.attributesOfItem(atPath: url.path)
-        let size = (attrs[.size] as? Int64) ?? 0
-        let sha = try computeSHA256(of: url)
-        return (size, sha)
-    }
-
-    func removePackage(at url: URL?) {
-        guard let url else { return }
-        try? FileManager.default.removeItem(at: url)
-    }
-
-    // MARK: - replicateSinf (аналог ipatool / appleseum)
-
-    private func replicateSinfs(
-        _ sinfs: [(id: Int, data: Data)],
-        appDir: String,
-        executableName: String,
-        in archive: Archive
-    ) throws {
-        var sinfPaths: [String] = []
-        let manifestPath = "\\(appDir)/SC_Info/Manifest.plist"
-        if let manifestEntry = archive[manifestPath],
-           let manifestData = try? extractData(from: manifestEntry, in: archive),
-           let manifest = try? PropertyListSerialization.propertyList(from: manifestData, options: [], format: nil) as? [String: Any],
-           let paths = manifest["SinfPaths"] as? [String] {
-            sinfPaths = paths
-        }
-
-        if sinfPaths.isEmpty && !executableName.isEmpty {
-            sinfPaths = ["SC_Info/\\(executableName).sinf"]
-        }
-
-        for (index, relativePath) in sinfPaths.enumerated() {
-            guard index < sinfs.count else { break }
-            let targetPath = "\\(appDir)/\\(relativePath)"
-            if let existing = archive[targetPath] {
-                try archive.remove(existing)
-            }
-            try addEntry(path: targetPath, data: sinfs[index].data, to: archive)
-        }
-    }
-
-    private func extractData(from entry: Entry, in archive: Archive) throws -> Data {
-        var buffer = Data()
-        _ = try archive.extract(entry) { chunk in
-            buffer.append(chunk)
-        }
-        return buffer
-    }
-
-    private func addEntry(path: String, data: Data, to archive: Archive) throws {
-        try archive.addEntry(with: path, type: .file, uncompressedSize: Int64(data.count), compressionMethod: .deflate) { position, size in
-            let start = Int(position)
-            let end = min(start + size, data.count)
-            return data.subdata(in: start..<end)
-        }
-    }
-
-    private func computeSHA256(of url: URL) throws -> String {
-        let handle = try FileHandle(forReadingFrom: url)
-        defer { try? handle.close() }
-        var hasher = SHA256()
-        while let chunk = try handle.read(upToCount: 1024 * 1024), !chunk.isEmpty {
-            hasher.update(data: chunk)
-        }
-        return hasher.finalize().map { String(format: "%02x", $0) }.joined()
-    }
-}
-`,
-  },
-  {
-    path: 'Appleseum/Core/StoreCatalogService.swift',
-    folder: 'Appleseum/Core',
-    name: 'StoreCatalogService.swift',
-    language: 'swift',
-    summary: 'Загрузка каталога портативных приложений из hyperion-cs/appleseum-store с ETag кэшем.',
-    content: `import Foundation
-
-actor StoreCatalogService {
-    private let catalogURL = URL(string: "https://raw.githubusercontent.com/hyperion-cs/appleseum-store/main/catalog.json")!
-    private var lastETag: String?
-    private var cachedItems: [CatalogAppItem] = []
-
-    func fetchCatalog(forceRefresh: Bool = false) async throws -> [CatalogAppItem] {
-        var request = URLRequest(url: catalogURL)
-        request.cachePolicy = forceRefresh ? .reloadIgnoringLocalCacheData : .useProtocolCachePolicy
-        if let lastETag, !forceRefresh {
-            request.setValue(lastETag, forHTTPHeaderField: "If-None-Match")
-        }
-
-        let (data, response) = try await URLSession.shared.data(for: request)
-        guard let http = response as? HTTPURLResponse else {
-            return cachedItems
-        }
-
-        if http.statusCode == 304 && !cachedItems.isEmpty {
-            return cachedItems
-        }
-
-        guard (200...299).contains(http.statusCode) else {
-            throw URLError(.badServerResponse)
-        }
-
-        lastETag = http.value(forHTTPHeaderField: "ETag")
-        let items = try JSONDecoder().decode([CatalogAppItem].self, from: data)
-        cachedItems = items
-        return items
+    static func fetchStoreIndex(cacheDir: String) async throws -> [StoreCatalogApp] {
+        try await Task.detached(priority: .userInitiated) {
+            let raw = withMutableCString(cacheDir) { consumeCString(Appleseum_FetchStoreIndex($0)) }
+            return try decodeResult(raw, as: [StoreCatalogApp].self)
+        }.value
     }
 }
 `,
@@ -1303,313 +487,272 @@ actor StoreCatalogService {
     folder: 'Appleseum/Core',
     name: 'AppController.swift',
     language: 'swift',
-    summary: 'Контроллер приложения без локального сервера: авторизация, поиск App Store, экспорт и импорт .ipa.',
+    summary: 'Главный контроллер SwiftUI: инициализация libappleseum.a, реальный вход, список покупок/удалённых, Appleseum Store и библиотека IPA.',
     content: `import Foundation
 import SwiftUI
 
 @MainActor
 @Observable
 final class AppController {
-    var selectedStorefront: StorefrontOption = StorefrontOption.presets[0]
-    var searchResults: [StoreSearchItem] = []
-    var isSearching = false
-    var searchError: String?
-
-    var catalog: [CatalogAppItem] = []
-    var isCatalogLoading = false
-
-    var accountSession: AppleAccountSession?
-    var emulatedGUID: String = ""
-    var anisetteURL: String = ""
+    var account: AppleAccountInfo?
     var isAuthenticating = false
     var requiresTwoFactor = false
-    var twoFactorHint: String?
     var authError: String?
-    var authLogs: [AuthDiagnosticEntry] = []
+    var authErrorCode: String?
 
-    var defaultExportPolicy: IPAExportPolicy = .portableClean
+    var purchases: [AccountPurchase] = []
+    var isPurchasesLoading = false
+    var purchasesError: String?
+
+    var storeApps: [StoreCatalogApp] = []
+    var isStoreLoading = false
+    var storeError: String?
+
     var archives: [IPAArchiveRecord] = []
 
     @ObservationIgnored private let vault = KeychainVault()
-    @ObservationIgnored private let packageManager = IPAPackageManager()
-    @ObservationIgnored private let catalogService = StoreCatalogService()
-    @ObservationIgnored private var storeClient: AppleStoreClient!
+    @ObservationIgnored private let dataDir: URL
+    @ObservationIgnored private let ipaDir: URL
+    @ObservationIgnored private let storeCacheDir: URL
 
     init() {
-        self.storeClient = AppleStoreClient(vault: vault)
+        let appSupport = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+        let docs = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
+        self.dataDir = appSupport.appendingPathComponent("AppleseumEngine", isDirectory: true)
+        self.storeCacheDir = appSupport.appendingPathComponent("StoreCache", isDirectory: true)
+        self.ipaDir = docs.appendingPathComponent("AppleseumIPA", isDirectory: true)
+        try? FileManager.default.createDirectory(at: dataDir, withIntermediateDirectories: true)
+        try? FileManager.default.createDirectory(at: storeCacheDir, withIntermediateDirectories: true)
+        try? FileManager.default.createDirectory(at: ipaDir, withIntermediateDirectories: true)
     }
 
     func bootstrap() async {
         loadPersistedArchives()
-        await storeClient.setDiagnosticHandler { [weak self] message in
-            Task { @MainActor in
-                guard let self else { return }
-                self.authLogs.insert(AuthDiagnosticEntry(timestamp: Date(), message: message), at: 0)
-                if self.authLogs.count > 40 {
-                    self.authLogs.removeLast()
-                }
+        do {
+            try await AppleseumCoreBridge.initialize(dataDir: dataDir.path)
+            if let saved = await vault.loadSessionJSON() {
+                account = try? await AppleseumCoreBridge.restoreSession(sessionJSON: saved)
             }
+        } catch {
+            authError = error.localizedDescription
         }
-        emulatedGUID = await storeClient.loadGUID()
-        anisetteURL = await storeClient.loadAnisetteURL()
-        accountSession = await storeClient.restoreSession()
-        await refreshCatalog()
+        await refreshStoreIndex()
+        if account != nil {
+            await refreshPurchases()
+        }
     }
 
     func handleIncomingURL(_ url: URL) {
         guard url.pathExtension.lowercased() == "ipa" else { return }
-        Task {
-            await importLocalIPA(from: url, policy: defaultExportPolicy)
-        }
+        Task { await importLocalIPA(from: url, cleanMetadata: false) }
     }
 
-    func updateAnisetteURL(_ raw: String) {
-        anisetteURL = raw
-        Task { await storeClient.saveAnisetteURL(raw) }
-    }
-
-    func signIn(email: String, password: String, code: String?) async {
+    func signIn(email: String, password: String, code: String) async {
         isAuthenticating = true
         authError = nil
-        twoFactorHint = nil
+        authErrorCode = nil
         defer { isAuthenticating = false }
 
         do {
-            let session = try await storeClient.signIn(
-                email: email,
-                password: password,
-                twoFactorCode: code,
-                storefrontHint: selectedStorefront.storefrontHeader
-            )
-            accountSession = session
+            let result = try await AppleseumCoreBridge.signIn(email: email, password: password, code: code)
+            await vault.saveSessionJSON(result.sessionJSON)
+            account = result.account
             requiresTwoFactor = false
-        } catch AppleStoreError.twoFactorRequired(let hint) {
-            requiresTwoFactor = true
-            twoFactorHint = hint
+            await refreshPurchases()
+        } catch let err as EngineCallError {
+            if err.code == "two_factor_required" {
+                requiresTwoFactor = true
+            }
+            authErrorCode = err.code
+            authError = err.localizedDescription
         } catch {
             authError = error.localizedDescription
         }
     }
 
     func signOut() async {
-        await storeClient.signOut()
-        accountSession = nil
+        await AppleseumCoreBridge.signOut()
+        await vault.clearSession()
+        account = nil
+        purchases = []
         requiresTwoFactor = false
-        twoFactorHint = nil
         authError = nil
     }
 
-    func searchAppStore(query: String) async {
-        isSearching = true
-        searchError = nil
-        defer { isSearching = false }
+    /// Загружает ВСЕ покупки аккаунта (включая удалённые из App Store) через ph2.itunes.apple.com.
+    func refreshPurchases() async {
+        guard account != nil else { return }
+        isPurchasesLoading = true
+        purchasesError = nil
+        defer { isPurchasesLoading = false }
         do {
-            searchResults = try await storeClient.searchApps(
-                term: query,
-                countryCode: selectedStorefront.code
-            )
+            purchases = try await AppleseumCoreBridge.listCatalog()
         } catch {
-            searchError = error.localizedDescription
+            purchasesError = error.localizedDescription
         }
     }
 
-    func refreshCatalog() async {
-        isCatalogLoading = true
-        defer { isCatalogLoading = false }
-        if let items = try? await catalogService.fetchCatalog() {
-            catalog = items
+    /// Загружает реальный индекс hyperion-cs/appleseum-store (index.v2.zip -> index.v2.yaml).
+    func refreshStoreIndex() async {
+        isStoreLoading = true
+        storeError = nil
+        defer { isStoreLoading = false }
+        do {
+            storeApps = try await AppleseumCoreBridge.fetchStoreIndex(cacheDir: storeCacheDir.path)
+        } catch {
+            storeError = error.localizedDescription
         }
     }
 
-    func downloadFromAppStore(_ item: StoreSearchItem, policy: IPAExportPolicy) async {
+    func listVersions(appId: Int64) async throws -> VersionListResult {
+        try await AppleseumCoreBridge.listVersions(appId: appId)
+    }
+
+    func downloadPurchase(_ app: AccountPurchase, versionId: String = "") async {
+        let id = UUID()
+        let safeName = sanitizeFilename(app.name)
+        let outURL = ipaDir.appendingPathComponent("\\(safeName)-\\(app.id)-\\(id.uuidString.prefix(6)).ipa")
+
         let record = IPAArchiveRecord(
-            id: UUID(),
-            displayName: item.trackName,
-            bundleIdentifier: item.bundleId,
-            version: item.version,
-            minimumOSVersion: item.minimumOsVersion ?? "—",
-            executableName: "",
-            sourceLabel: "App Store (\\(selectedStorefront.code))",
-            exportPolicy: policy,
+            id: id,
+            displayName: app.name,
+            bundleId: "Загрузка…",
+            version: versionId.isEmpty ? "latest" : versionId,
+            build: "",
+            minimumOs: "—",
+            sourceLabel: app.delisted ? "Покупки (удалено)" : "Покупки Apple",
             state: .downloading,
-            progress: 0.1,
-            fileSizeBytes: Int64(item.fileSizeBytes ?? "") ?? 0,
-            containsPersonalMetadata: false,
-            containsSinf: false,
+            fileSizeBytes: app.size ?? 0,
+            sha256: nil,
+            metadataPrivacy: "—",
+            portableManifest: "absent",
+            sinfCount: 0,
+            cryptId: 0,
+            localIPAURL: nil,
+            errorMessage: nil,
             createdAt: Date()
         )
         archives.insert(record, at: 0)
         persistArchives()
 
         do {
-            let payload: StoreDownloadPayload
-            do {
-                payload = try await storeClient.requestDownloadPayload(adamId: item.trackId)
-            } catch AppleStoreError.licenseRequired {
-                if item.price == 0 {
-                    try await storeClient.purchaseFreeApp(adamId: item.trackId)
-                    payload = try await storeClient.requestDownloadPayload(adamId: item.trackId)
-                } else {
-                    throw AppleStoreError.licenseRequired
-                }
-            }
-
-            updateArchive(id: record.id) { $0.progress = 0.55 }
-            let tempURL = try await storeClient.downloadFile(from: payload.downloadURL)
-
-            updateArchive(id: record.id) {
-                $0.state = .processing
-                $0.progress = 0.85
-            }
-
-            let processed = try await packageManager.processArchive(
-                sourceURL: tempURL,
-                id: record.id,
-                fallbackName: item.trackName,
-                policy: policy,
-                injectedMetadata: policy == .preserveAccountBinding ? payload.metadataPlistData : nil,
-                injectedSinfs: policy == .preserveAccountBinding ? payload.sinfs : []
+            let finalPath = try await AppleseumCoreBridge.downloadIPA(
+                appId: app.id,
+                versionId: versionId,
+                outPath: outURL.path
             )
-
-            updateArchive(id: record.id) { rec in
-                rec.displayName = processed.info.displayName
-                rec.bundleIdentifier = processed.info.bundleIdentifier
-                rec.version = processed.info.version
-                rec.minimumOSVersion = processed.info.minimumOSVersion
-                rec.executableName = processed.info.executableName
-                rec.fileSizeBytes = processed.info.fileSizeBytes
-                rec.containsPersonalMetadata = processed.info.containsPersonalMetadata
-                rec.containsSinf = processed.info.containsSinf
-                rec.sha256Hex = processed.info.sha256Hex
-                rec.localIPAURL = processed.finalURL
-                rec.state = .ready
-                rec.progress = 1.0
-            }
+            let details = try await AppleseumCoreBridge.inspectIPA(path: finalPath)
+            applyDetails(details, to: id, url: URL(fileURLWithPath: finalPath))
         } catch {
-            updateArchive(id: record.id) { rec in
-                rec.state = .failed
-                rec.errorMessage = error.localizedDescription
+            updateArchive(id: id) {
+                $0.state = .failed
+                $0.errorMessage = error.localizedDescription
             }
         }
     }
 
-    func enqueueFromCatalog(_ item: CatalogAppItem) async {
+    func downloadFromStore(_ app: StoreCatalogApp) async {
+        guard let url = URL(string: app.downloadUrl), !app.downloadUrl.isEmpty else { return }
+        let id = UUID()
+        let destURL = ipaDir.appendingPathComponent("\\(sanitizeFilename(app.name))-\\(app.version)-\\(id.uuidString.prefix(6)).ipa")
+
         let record = IPAArchiveRecord(
-            id: UUID(),
-            displayName: item.title,
-            bundleIdentifier: item.bundleIdentifier,
-            version: item.version,
-            minimumOSVersion: item.minIOSVersion,
-            executableName: "",
+            id: id,
+            displayName: app.name,
+            bundleId: app.bundleId,
+            version: app.version,
+            build: app.build,
+            minimumOs: app.minOs,
             sourceLabel: "Appleseum Store",
-            exportPolicy: .portableClean,
             state: .downloading,
-            progress: 0.15,
-            fileSizeBytes: item.sizeBytes,
-            containsPersonalMetadata: false,
-            containsSinf: false,
+            fileSizeBytes: Int64(app.sizeBytes),
+            sha256: app.sha256,
+            metadataPrivacy: "clean",
+            portableManifest: "valid",
+            sinfCount: 0,
+            cryptId: 0,
+            localIPAURL: nil,
+            errorMessage: nil,
             createdAt: Date()
         )
         archives.insert(record, at: 0)
         persistArchives()
 
         do {
-            let (tempURL, _) = try await URLSession.shared.download(from: item.downloadURL)
-            updateArchive(id: record.id) { $0.state = .processing; $0.progress = 0.8 }
-            let processed = try await packageManager.processArchive(
-                sourceURL: tempURL,
-                id: record.id,
-                fallbackName: item.title,
-                policy: .portableClean
-            )
-            updateArchive(id: record.id) { rec in
-                rec.displayName = processed.info.displayName
-                rec.bundleIdentifier = processed.info.bundleIdentifier
-                rec.version = processed.info.version
-                rec.minimumOSVersion = processed.info.minimumOSVersion
-                rec.executableName = processed.info.executableName
-                rec.fileSizeBytes = processed.info.fileSizeBytes
-                rec.containsPersonalMetadata = processed.info.containsPersonalMetadata
-                rec.containsSinf = processed.info.containsSinf
-                rec.sha256Hex = processed.info.sha256Hex
-                rec.localIPAURL = processed.finalURL
-                rec.state = .ready
-                rec.progress = 1.0
+            let (tempURL, response) = try await URLSession.shared.download(from: url)
+            guard let http = response as? HTTPURLResponse, (200...299).contains(http.statusCode) else {
+                throw EngineCallError(code: "http_error", message: "Не удалось скачать файл с GitHub Releases.")
             }
+            if FileManager.default.fileExists(atPath: destURL.path) {
+                try FileManager.default.removeItem(at: destURL)
+            }
+            try FileManager.default.moveItem(at: tempURL, to: destURL)
+            let details = try await AppleseumCoreBridge.inspectIPA(path: destURL.path)
+            applyDetails(details, to: id, url: destURL)
         } catch {
-            updateArchive(id: record.id) { rec in
-                rec.state = .failed
-                rec.errorMessage = error.localizedDescription
+            updateArchive(id: id) {
+                $0.state = .failed
+                $0.errorMessage = error.localizedDescription
             }
         }
     }
 
-    /// Полный импорт локального .ipa: чтение реального Info.plist, проверка SC_Info и опциональная очистка iTunesMetadata.plist.
-    func importLocalIPA(from url: URL, policy: IPAExportPolicy) async {
+    func importLocalIPA(from url: URL, cleanMetadata: Bool) async {
         let scoped = url.startAccessingSecurityScopedResource()
         defer { if scoped { url.stopAccessingSecurityScopedResource() } }
 
         let id = UUID()
-        let fallbackName = url.deletingPathExtension().lastPathComponent
+        let fallback = url.deletingPathExtension().lastPathComponent
+        let destURL = ipaDir.appendingPathComponent("\\(sanitizeFilename(fallback))-\\(id.uuidString.prefix(6)).ipa")
+
         let record = IPAArchiveRecord(
             id: id,
-            displayName: fallbackName,
-            bundleIdentifier: "Чтение Info.plist…",
+            displayName: fallback,
+            bundleId: "Проверка архива…",
             version: "—",
-            minimumOSVersion: "—",
-            executableName: "",
+            build: "",
+            minimumOs: "—",
             sourceLabel: "Импорт .ipa",
-            exportPolicy: policy,
             state: .processing,
-            progress: 0.4,
             fileSizeBytes: 0,
-            containsPersonalMetadata: false,
-            containsSinf: false,
+            sha256: nil,
+            metadataPrivacy: "—",
+            portableManifest: "absent",
+            sinfCount: 0,
+            cryptId: 0,
+            localIPAURL: nil,
+            errorMessage: nil,
             createdAt: Date()
         )
         archives.insert(record, at: 0)
         persistArchives()
 
         do {
-            let processed = try await packageManager.processArchive(
-                sourceURL: url,
-                id: id,
-                fallbackName: fallbackName,
-                policy: policy
-            )
-            updateArchive(id: id) { rec in
-                rec.displayName = processed.info.displayName
-                rec.bundleIdentifier = processed.info.bundleIdentifier
-                rec.version = processed.info.version
-                rec.minimumOSVersion = processed.info.minimumOSVersion
-                rec.executableName = processed.info.executableName
-                rec.fileSizeBytes = processed.info.fileSizeBytes
-                rec.containsPersonalMetadata = processed.info.containsPersonalMetadata
-                rec.containsSinf = processed.info.containsSinf
-                rec.sha256Hex = processed.info.sha256Hex
-                rec.localIPAURL = processed.finalURL
-                rec.state = .ready
-                rec.progress = 1.0
+            if FileManager.default.fileExists(atPath: destURL.path) {
+                try FileManager.default.removeItem(at: destURL)
             }
+            try FileManager.default.copyItem(at: url, to: destURL)
+            let details: IPADetails
+            if cleanMetadata {
+                details = try await AppleseumCoreBridge.unbindIPA(srcPath: destURL.path, dstPath: destURL.path)
+            } else {
+                details = try await AppleseumCoreBridge.inspectIPA(path: destURL.path)
+            }
+            applyDetails(details, to: id, url: destURL)
         } catch {
-            updateArchive(id: id) { rec in
-                rec.state = .failed
-                rec.errorMessage = error.localizedDescription
+            updateArchive(id: id) {
+                $0.state = .failed
+                $0.errorMessage = error.localizedDescription
             }
         }
     }
 
-    func stripMetadata(for id: UUID) async {
+    func cleanMetadata(for id: UUID) async {
         guard let target = archives.first(where: { $0.id == id }),
               let url = target.localIPAURL else { return }
         do {
-            let updated = try await packageManager.stripPersonalMetadata(at: url)
-            updateArchive(id: id) { rec in
-                rec.exportPolicy = .portableClean
-                rec.containsPersonalMetadata = false
-                rec.fileSizeBytes = updated.fileSizeBytes
-                rec.sha256Hex = updated.sha256Hex
-            }
+            let details = try await AppleseumCoreBridge.unbindIPA(srcPath: url.path, dstPath: url.path)
+            applyDetails(details, to: id, url: url)
         } catch {
             updateArchive(id: id) { $0.errorMessage = error.localizedDescription }
         }
@@ -1623,10 +766,31 @@ final class AppController {
     }
 
     func deleteArchive(id: UUID) {
-        guard let index = archives.firstIndex(where: { $0.id == id }) else { return }
-        let removed = archives.remove(at: index)
+        guard let idx = archives.firstIndex(where: { $0.id == id }) else { return }
+        let removed = archives.remove(at: idx)
         persistArchives()
-        Task { await packageManager.removePackage(at: removed.localIPAURL) }
+        if let url = removed.localIPAURL {
+            try? FileManager.default.removeItem(at: url)
+        }
+    }
+
+    private func applyDetails(_ details: IPADetails, to id: UUID, url: URL) {
+        updateArchive(id: id) { rec in
+            rec.displayName = details.displayName
+            rec.bundleId = details.bundleId
+            rec.version = details.version
+            rec.build = details.build
+            rec.minimumOs = details.minimumOs
+            rec.fileSizeBytes = details.sizeBytes
+            rec.sha256 = details.sha256
+            rec.metadataPrivacy = details.metadataPrivacy
+            rec.portableManifest = details.portableManifest
+            rec.sinfCount = details.sinfCount
+            rec.cryptId = details.cryptId
+            rec.localIPAURL = url
+            rec.state = .ready
+            rec.errorMessage = nil
+        }
     }
 
     private func updateArchive(id: UUID, mutate: (inout IPAArchiveRecord) -> Void) {
@@ -1635,13 +799,21 @@ final class AppController {
         persistArchives()
     }
 
+    private func sanitizeFilename(_ raw: String) -> String {
+        let cleaned = raw
+            .replacingOccurrences(of: "/", with: "-")
+            .replacingOccurrences(of: ":", with: "-")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        return cleaned.isEmpty ? "app" : cleaned
+    }
+
     private func persistArchives() {
         guard let data = try? JSONEncoder().encode(archives) else { return }
-        UserDefaults.standard.set(data, forKey: "appleseum.archives.v2")
+        UserDefaults.standard.set(data, forKey: "appleseum.archives.v3")
     }
 
     private func loadPersistedArchives() {
-        guard let data = UserDefaults.standard.data(forKey: "appleseum.archives.v2"),
+        guard let data = UserDefaults.standard.data(forKey: "appleseum.archives.v3"),
               let saved = try? JSONDecoder().decode([IPAArchiveRecord].self, from: data) else { return }
         archives = saved
     }

@@ -31,16 +31,21 @@ export function OverviewSection({
               <AppIconMark size={52} />
               <div>
                 <p className="text-xs font-medium text-[#475569] tabular-nums">
-                  Swift 6 · SwiftUI · ZIPFoundation · Без локального сервера
+                  Go 1.27 (applekit c-archive) · Swift 6 · SwiftUI · Без локального сервера
                 </p>
                 <h1 className="text-2xl sm:text-3xl font-bold tracking-tight text-[#0F172A] mt-0.5">
-                  Appleseum: рабочий вход Apple Account и импорт IPA
+                  Appleseum iOS: настоящий движок v1.2.1
                 </h1>
               </div>
             </div>
 
             <p className="text-[15px] leading-relaxed text-[#475569]">
-              Локальный OTA-сервер и <span className="font-mono text-[13px] text-[#0F172A]">itms-services://</span> полностью убраны. Проект переписан под надёжный вход в Apple Account (<span className="font-mono text-[13px] text-[#0F172A]">bag.xml</span>, ручные 302 POST-редиректы, 2FA, cookies, опциональный Anisette v3), поиск и экспорт приложений из App Store, а также реальный импорт, парсинг <span className="font-mono text-[13px] text-[#0F172A]">Info.plist</span> и очистку <span className="font-mono text-[13px] text-[#0F172A]">.ipa</span> через <span className="font-mono text-[13px] text-[#0F172A]">ZIPFoundation</span>.
+              Приложение встраивает неизменённый Go-движок{' '}
+              <span className="font-mono text-[13px] text-[#0F172A]">applekit</span> и{' '}
+              <span className="font-mono text-[13px] text-[#0F172A]">applekit/ipa</span> из{' '}
+              <span className="font-mono text-[13px] text-[#0F172A]">hyperion-cs/appleseum</span>{' '}
+              (тег <span className="font-mono text-[13px] text-[#0F172A]">appleseum-v1.2.1</span>) через{' '}
+              <span className="font-mono text-[13px] text-[#0F172A]">libappleseum.a</span>: реальный вход SRP-6a + 2FA, вся история покупок с удалёнными приложениями (<span className="font-mono text-[13px] text-[#0F172A]">ph2.itunes.apple.com</span>), каталог <span className="font-mono text-[13px] text-[#0F172A]">index.v2.zip</span> и настоящая инспекция/очистка <span className="font-mono text-[13px] text-[#0F172A]">.ipa</span>.
             </p>
 
             <div className="flex flex-wrap items-center gap-3 pt-2">
@@ -74,11 +79,11 @@ export function OverviewSection({
             </div>
             <div>
               <dt className="text-xs text-[#64748B]">Вкладки iOS</dt>
-              <dd className="text-sm font-semibold text-[#0F172A] mt-1">Поиск · Аккаунт · IPA</dd>
+              <dd className="text-sm font-semibold text-[#0F172A] mt-1">Покупки · Магазин · Аккаунт · IPA</dd>
             </div>
             <div>
-              <dt className="text-xs text-[#64748B]">Работа с ZIP</dt>
-              <dd className="text-sm font-semibold text-[#0F172A] mt-1 font-mono">ZIPFoundation 0.9.19</dd>
+              <dt className="text-xs text-[#64748B]">Ядро авторизации и IPA</dt>
+              <dd className="text-sm font-semibold text-[#0F172A] mt-1 font-mono">libappleseum.a</dd>
             </div>
           </dl>
         </div>
@@ -86,7 +91,9 @@ export function OverviewSection({
         <div className="mt-8 pt-6 border-t border-[#E2E8F0] flex flex-col sm:flex-row sm:items-start gap-3">
           <ShieldCheck className="w-5 h-5 text-[#0066CC] shrink-0 mt-0.5" />
           <p className="text-xs sm:text-[13px] leading-relaxed text-[#475569]">
-            <strong className="font-semibold text-[#0F172A]">Исправление ошибки с вашего скриншота:</strong> сообщение <span className="font-mono text-[12px]">The data couldn’t be read because it isn’t in the correct format.</span> возникало из-за отсутствия обработки 302-редиректов и слепого вызова <span className="font-mono text-[12px]">PropertyListSerialization</span> на не-plist ответе Apple. В обновлённом <span className="font-mono text-[12px]">AppleStoreClient.swift</span> это полностью устранено.
+            <strong className="font-semibold text-[#0F172A]">Полный разбор обоих репозиториев:</strong> исходники{' '}
+            <span className="font-mono text-[12px]">hyperion-cs/appleseum</span> (<span className="font-mono text-[12px]">appleseum-v1.2.1</span>) и{' '}
+            <span className="font-mono text-[12px]">hyperion-cs/appleseum-store</span> проверены напрямую. Вместо переписывания криптографии SRP-6a/ADI/uTLS на Swift в сборку автоматически компилируется оригинальный Go-пакет <span className="font-mono text-[12px]">applekit</span>.
           </p>
         </div>
       </section>
@@ -95,9 +102,9 @@ export function OverviewSection({
       <section className="space-y-4">
         <div className="flex items-baseline justify-between gap-4">
           <h2 className="text-lg font-semibold text-[#0F172A]">
-            Что изменено и портировано
+            Что теперь портировано 1-в-1
           </h2>
-          <span className="text-xs text-[#64748B] whitespace-nowrap">Версия сборки 2702</span>
+          <span className="text-xs text-[#64748B] whitespace-nowrap">Версия сборки 2703</span>
         </div>
 
         <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
@@ -118,7 +125,7 @@ export function OverviewSection({
       <section className="space-y-4">
         <div className="flex items-baseline justify-between gap-4">
           <h2 className="text-lg font-semibold text-[#0F172A]">
-            Карта портированных модулей
+            Архитектура моста Go → Swift 6
           </h2>
           <span className="text-xs text-[#64748B] whitespace-nowrap">Нажмите на файл для просмотра кода</span>
         </div>
@@ -129,8 +136,8 @@ export function OverviewSection({
               <thead>
                 <tr className="border-b border-[#E2E8F0] bg-[#F8FAFC] text-xs font-medium text-[#475569]">
                   <th className="py-3 px-5 whitespace-nowrap">Подсистема</th>
-                  <th className="py-3 px-5 whitespace-nowrap">Логика appleseum / ipatool</th>
-                  <th className="py-3 px-5 whitespace-nowrap">Реализация Swift 6</th>
+                  <th className="py-3 px-5 whitespace-nowrap">Оригинальный модуль</th>
+                  <th className="py-3 px-5 whitespace-nowrap">Интеграция iOS</th>
                   <th className="py-3 px-5 whitespace-nowrap">Статус</th>
                   <th className="py-3 px-5 whitespace-nowrap text-right">Файл</th>
                 </tr>
@@ -172,7 +179,7 @@ export function OverviewSection({
       <section className="space-y-4">
         <div className="flex items-baseline justify-between gap-4">
           <h2 className="text-lg font-semibold text-[#0F172A]">
-            Автосборка IPA в GitHub Actions
+            Автосборка libappleseum.a и IPA в GitHub Actions
           </h2>
           <button
             type="button"
@@ -185,7 +192,7 @@ export function OverviewSection({
 
         <div className="bg-white border border-[#E2E8F0] rounded-xl p-6 space-y-3">
           <p className="text-sm leading-relaxed text-[#475569]">
-            Папка <span className="font-mono text-[13px] text-[#0F172A]">ios/</span> полностью очищена от старого сервера и синхронизирована с новым кодом. После синхронизации с GitHub пайплайн автоматически скачает <span className="font-mono text-[13px] text-[#0F172A]">ZIPFoundation</span> через Swift Package Manager и соберёт свежий <span className="font-mono text-[13px] text-[#0F172A]">.ipa</span>.
+            На раннере <span className="font-mono text-[13px] text-[#0F172A]">macos-latest</span> пайплайн клонирует тег <span className="font-mono text-[13px] text-[#0F172A]">appleseum-v1.2.1</span>, копирует мост <span className="font-mono text-[13px] text-[#0F172A]">ios-engine/main.go</span>, собирает <span className="font-mono text-[13px] text-[#0F172A]">libappleseum.a</span> с помощью Go 1.27 (<span className="font-mono text-[13px] text-[#0F172A]">GOOS=ios GOARCH=arm64 CGO_ENABLED=1</span>), генерирует проект через XcodeGen и выпускает готовый <span className="font-mono text-[13px] text-[#0F172A]">.ipa</span>.
           </p>
         </div>
       </section>
@@ -193,7 +200,7 @@ export function OverviewSection({
       {/* Engineering notes */}
       <section className="space-y-4">
         <h2 className="text-lg font-semibold text-[#0F172A]">
-          Разбор исправлений
+          Технические детали порта
         </h2>
         <div className="bg-white border border-[#E2E8F0] rounded-xl divide-y divide-[#E2E8F0]">
           {ENGINEERING_NOTES.map((note) => (

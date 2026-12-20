@@ -18,11 +18,25 @@ const SWIFT_KEYWORDS = new Set([
   'false', 'some', 'where', 'defer', 'break', 'continue', 'init',
 ]);
 
+const GO_KEYWORDS = new Set([
+  'package', 'import', 'type', 'struct', 'func', 'var', 'const', 'return',
+  'if', 'else', 'switch', 'case', 'default', 'for', 'range', 'defer', 'go',
+  'nil', 'true', 'false', 'error', 'any', 'string', 'int', 'int64', 'uint64',
+  'bool', 'byte', 'make', 'len', 'append', 'break', 'continue',
+]);
+
 function renderHighlightedLine(line: string, language: SwiftProjectFile['language']) {
   const trimmed = line.trimStart();
 
-  if (language === 'swift' && (trimmed.startsWith('//') || trimmed.startsWith('///'))) {
+  if (
+    (language === 'swift' || language === 'go' || language === 'c') &&
+    (trimmed.startsWith('//') || trimmed.startsWith('///') || trimmed.startsWith('/*') || trimmed.startsWith('*'))
+  ) {
     return <span className="text-[#64748B] italic">{line}</span>;
+  }
+
+  if (language === 'c' && trimmed.startsWith('#')) {
+    return <span className="text-[#FDE68A]">{line}</span>;
   }
 
   if (language === 'xml') {
@@ -50,6 +64,20 @@ function renderHighlightedLine(line: string, language: SwiftProjectFile['languag
         return <span key={idx} className="text-[#FDE68A]">{token}</span>;
       }
       if (SWIFT_KEYWORDS.has(token)) {
+        return <span key={idx} className="text-[#93C5FD] font-medium">{token}</span>;
+      }
+      return <span key={idx} className="text-[#E2E8F0]">{token}</span>;
+    });
+  }
+
+  if (language === 'go') {
+    const tokens = line.split(/("[^"]*"|`[^`]*`|\b[A-Za-z_][A-Za-z0-9_]*\b)/g);
+    return tokens.map((token, idx) => {
+      if (!token) return null;
+      if ((token.startsWith('"') && token.endsWith('"')) || (token.startsWith('`') && token.endsWith('`'))) {
+        return <span key={idx} className="text-[#86EFAC]">{token}</span>;
+      }
+      if (GO_KEYWORDS.has(token)) {
         return <span key={idx} className="text-[#93C5FD] font-medium">{token}</span>;
       }
       return <span key={idx} className="text-[#E2E8F0]">{token}</span>;
@@ -112,9 +140,9 @@ export function SwiftCodeViewer({
     <div className="space-y-4">
       <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-2">
         <div>
-          <h2 className="text-xl font-bold text-[#0F172A]">Исходники нативного проекта iOS 27</h2>
+          <h2 className="text-xl font-bold text-[#0F172A]">Исходники нативного проекта iOS</h2>
           <p className="text-sm text-[#475569] mt-0.5">
-            {files.length} файлов · Swift 6 с полной проверкой конкурентности · сборка через XcodeGen
+            {files.length} файлов · Go 1.27 (applekit c-archive) + Swift 6 / SwiftUI · сборка через XcodeGen
           </p>
         </div>
       </div>

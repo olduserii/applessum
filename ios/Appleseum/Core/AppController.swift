@@ -4,306 +4,265 @@ import SwiftUI
 @MainActor
 @Observable
 final class AppController {
-    var selectedStorefront: StorefrontOption = StorefrontOption.presets[0]
-    var searchResults: [StoreSearchItem] = []
-    var isSearching = false
-    var searchError: String?
-
-    var catalog: [CatalogAppItem] = []
-    var isCatalogLoading = false
-
-    var accountSession: AppleAccountSession?
-    var emulatedGUID: String = ""
-    var anisetteURL: String = ""
+    var account: AppleAccountInfo?
     var isAuthenticating = false
     var requiresTwoFactor = false
-    var twoFactorHint: String?
     var authError: String?
-    var authLogs: [AuthDiagnosticEntry] = []
+    var authErrorCode: String?
 
-    var defaultExportPolicy: IPAExportPolicy = .portableClean
+    var purchases: [AccountPurchase] = []
+    var isPurchasesLoading = false
+    var purchasesError: String?
+
+    var storeApps: [StoreCatalogApp] = []
+    var isStoreLoading = false
+    var storeError: String?
+
     var archives: [IPAArchiveRecord] = []
 
     @ObservationIgnored private let vault = KeychainVault()
-    @ObservationIgnored private let packageManager = IPAPackageManager()
-    @ObservationIgnored private let catalogService = StoreCatalogService()
-    @ObservationIgnored private var storeClient: AppleStoreClient!
+    @ObservationIgnored private let dataDir: URL
+    @ObservationIgnored private let ipaDir: URL
+    @ObservationIgnored private let storeCacheDir: URL
 
     init() {
-        self.storeClient = AppleStoreClient(vault: vault)
+        let appSupport = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+        let docs = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
+        self.dataDir = appSupport.appendingPathComponent("AppleseumEngine", isDirectory: true)
+        self.storeCacheDir = appSupport.appendingPathComponent("StoreCache", isDirectory: true)
+        self.ipaDir = docs.appendingPathComponent("AppleseumIPA", isDirectory: true)
+        try? FileManager.default.createDirectory(at: dataDir, withIntermediateDirectories: true)
+        try? FileManager.default.createDirectory(at: storeCacheDir, withIntermediateDirectories: true)
+        try? FileManager.default.createDirectory(at: ipaDir, withIntermediateDirectories: true)
     }
 
     func bootstrap() async {
         loadPersistedArchives()
-        await storeClient.setDiagnosticHandler { [weak self] message in
-            Task { @MainActor in
-                guard let self else { return }
-                self.authLogs.insert(AuthDiagnosticEntry(timestamp: Date(), message: message), at: 0)
-                if self.authLogs.count > 40 {
-                    self.authLogs.removeLast()
-                }
+        do {
+            try await AppleseumCoreBridge.initialize(dataDir: dataDir.path)
+            if let saved = await vault.loadSessionJSON() {
+                account = try? await AppleseumCoreBridge.restoreSession(sessionJSON: saved)
             }
+        } catch {
+            authError = error.localizedDescription
         }
-        emulatedGUID = await storeClient.loadGUID()
-        anisetteURL = await storeClient.loadAnisetteURL()
-        accountSession = await storeClient.restoreSession()
-        await refreshCatalog()
+        await refreshStoreIndex()
+        if account != nil {
+            await refreshPurchases()
+        }
     }
 
     func handleIncomingURL(_ url: URL) {
         guard url.pathExtension.lowercased() == "ipa" else { return }
-        Task {
-            await importLocalIPA(from: url, policy: defaultExportPolicy)
-        }
+        Task { await importLocalIPA(from: url, cleanMetadata: false) }
     }
 
-    func updateAnisetteURL(_ raw: String) {
-        anisetteURL = raw
-        Task { await storeClient.saveAnisetteURL(raw) }
-    }
-
-    func signIn(email: String, password: String, code: String?) async {
+    func signIn(email: String, password: String, code: String) async {
         isAuthenticating = true
         authError = nil
-        twoFactorHint = nil
+        authErrorCode = nil
         defer { isAuthenticating = false }
 
         do {
-            let session = try await storeClient.signIn(
-                email: email,
-                password: password,
-                twoFactorCode: code,
-                storefrontHint: selectedStorefront.storefrontHeader
-            )
-            accountSession = session
+            let result = try await AppleseumCoreBridge.signIn(email: email, password: password, code: code)
+            await vault.saveSessionJSON(result.sessionJSON)
+            account = result.account
             requiresTwoFactor = false
-        } catch AppleStoreError.twoFactorRequired(let hint) {
-            requiresTwoFactor = true
-            twoFactorHint = hint
+            await refreshPurchases()
+        } catch let err as EngineCallError {
+            if err.code == "two_factor_required" {
+                requiresTwoFactor = true
+            }
+            authErrorCode = err.code
+            authError = err.localizedDescription
         } catch {
             authError = error.localizedDescription
         }
     }
 
     func signOut() async {
-        await storeClient.signOut()
-        accountSession = nil
+        await AppleseumCoreBridge.signOut()
+        await vault.clearSession()
+        account = nil
+        purchases = []
         requiresTwoFactor = false
-        twoFactorHint = nil
         authError = nil
     }
 
-    func searchAppStore(query: String) async {
-        isSearching = true
-        searchError = nil
-        defer { isSearching = false }
+    /// Загружает ВСЕ покупки аккаунта (включая удалённые из App Store) через ph2.itunes.apple.com.
+    func refreshPurchases() async {
+        guard account != nil else { return }
+        isPurchasesLoading = true
+        purchasesError = nil
+        defer { isPurchasesLoading = false }
         do {
-            searchResults = try await storeClient.searchApps(
-                term: query,
-                countryCode: selectedStorefront.code
-            )
+            purchases = try await AppleseumCoreBridge.listCatalog()
         } catch {
-            searchError = error.localizedDescription
+            purchasesError = error.localizedDescription
         }
     }
 
-    func refreshCatalog() async {
-        isCatalogLoading = true
-        defer { isCatalogLoading = false }
-        if let items = try? await catalogService.fetchCatalog() {
-            catalog = items
+    /// Загружает реальный индекс hyperion-cs/appleseum-store (index.v2.zip -> index.v2.yaml).
+    func refreshStoreIndex() async {
+        isStoreLoading = true
+        storeError = nil
+        defer { isStoreLoading = false }
+        do {
+            storeApps = try await AppleseumCoreBridge.fetchStoreIndex(cacheDir: storeCacheDir.path)
+        } catch {
+            storeError = error.localizedDescription
         }
     }
 
-    func downloadFromAppStore(_ item: StoreSearchItem, policy: IPAExportPolicy) async {
+    func listVersions(appId: Int64) async throws -> VersionListResult {
+        try await AppleseumCoreBridge.listVersions(appId: appId)
+    }
+
+    func downloadPurchase(_ app: AccountPurchase, versionId: String = "") async {
+        let id = UUID()
+        let safeName = sanitizeFilename(app.name)
+        let outURL = ipaDir.appendingPathComponent("\(safeName)-\(app.id)-\(id.uuidString.prefix(6)).ipa")
+
         let record = IPAArchiveRecord(
-            id: UUID(),
-            displayName: item.trackName,
-            bundleIdentifier: item.bundleId,
-            version: item.version,
-            minimumOSVersion: item.minimumOsVersion ?? "—",
-            executableName: "",
-            sourceLabel: "App Store (\(selectedStorefront.code))",
-            exportPolicy: policy,
+            id: id,
+            displayName: app.name,
+            bundleId: "Загрузка…",
+            version: versionId.isEmpty ? "latest" : versionId,
+            build: "",
+            minimumOs: "—",
+            sourceLabel: app.delisted ? "Покупки (удалено)" : "Покупки Apple",
             state: .downloading,
-            progress: 0.1,
-            fileSizeBytes: Int64(item.fileSizeBytes ?? "") ?? 0,
-            containsPersonalMetadata: false,
-            containsSinf: false,
+            fileSizeBytes: app.size ?? 0,
+            sha256: nil,
+            metadataPrivacy: "—",
+            portableManifest: "absent",
+            sinfCount: 0,
+            cryptId: 0,
+            localIPAURL: nil,
+            errorMessage: nil,
             createdAt: Date()
         )
         archives.insert(record, at: 0)
         persistArchives()
 
         do {
-            let payload: StoreDownloadPayload
-            do {
-                payload = try await storeClient.requestDownloadPayload(adamId: item.trackId)
-            } catch AppleStoreError.licenseRequired {
-                if item.price == 0 {
-                    try await storeClient.purchaseFreeApp(adamId: item.trackId)
-                    payload = try await storeClient.requestDownloadPayload(adamId: item.trackId)
-                } else {
-                    throw AppleStoreError.licenseRequired
-                }
-            }
-
-            updateArchive(id: record.id) { $0.progress = 0.55 }
-            let tempURL = try await storeClient.downloadFile(from: payload.downloadURL)
-
-            updateArchive(id: record.id) {
-                $0.state = .processing
-                $0.progress = 0.85
-            }
-
-            let processed = try await packageManager.processArchive(
-                sourceURL: tempURL,
-                id: record.id,
-                fallbackName: item.trackName,
-                policy: policy,
-                injectedMetadata: policy == .preserveAccountBinding ? payload.metadataPlistData : nil,
-                injectedSinfs: policy == .preserveAccountBinding ? payload.sinfs : []
+            let finalPath = try await AppleseumCoreBridge.downloadIPA(
+                appId: app.id,
+                versionId: versionId,
+                outPath: outURL.path
             )
-
-            updateArchive(id: record.id) { rec in
-                rec.displayName = processed.info.displayName
-                rec.bundleIdentifier = processed.info.bundleIdentifier
-                rec.version = processed.info.version
-                rec.minimumOSVersion = processed.info.minimumOSVersion
-                rec.executableName = processed.info.executableName
-                rec.fileSizeBytes = processed.info.fileSizeBytes
-                rec.containsPersonalMetadata = processed.info.containsPersonalMetadata
-                rec.containsSinf = processed.info.containsSinf
-                rec.sha256Hex = processed.info.sha256Hex
-                rec.localIPAURL = processed.finalURL
-                rec.state = .ready
-                rec.progress = 1.0
-            }
+            let details = try await AppleseumCoreBridge.inspectIPA(path: finalPath)
+            applyDetails(details, to: id, url: URL(fileURLWithPath: finalPath))
         } catch {
-            updateArchive(id: record.id) { rec in
-                rec.state = .failed
-                rec.errorMessage = error.localizedDescription
+            updateArchive(id: id) {
+                $0.state = .failed
+                $0.errorMessage = error.localizedDescription
             }
         }
     }
 
-    func enqueueFromCatalog(_ item: CatalogAppItem) async {
+    func downloadFromStore(_ app: StoreCatalogApp) async {
+        guard let url = URL(string: app.downloadUrl), !app.downloadUrl.isEmpty else { return }
+        let id = UUID()
+        let destURL = ipaDir.appendingPathComponent("\(sanitizeFilename(app.name))-\(app.version)-\(id.uuidString.prefix(6)).ipa")
+
         let record = IPAArchiveRecord(
-            id: UUID(),
-            displayName: item.title,
-            bundleIdentifier: item.bundleIdentifier,
-            version: item.version,
-            minimumOSVersion: item.minIOSVersion,
-            executableName: "",
+            id: id,
+            displayName: app.name,
+            bundleId: app.bundleId,
+            version: app.version,
+            build: app.build,
+            minimumOs: app.minOs,
             sourceLabel: "Appleseum Store",
-            exportPolicy: .portableClean,
             state: .downloading,
-            progress: 0.15,
-            fileSizeBytes: item.sizeBytes,
-            containsPersonalMetadata: false,
-            containsSinf: false,
+            fileSizeBytes: Int64(app.sizeBytes),
+            sha256: app.sha256,
+            metadataPrivacy: "clean",
+            portableManifest: "valid",
+            sinfCount: 0,
+            cryptId: 0,
+            localIPAURL: nil,
+            errorMessage: nil,
             createdAt: Date()
         )
         archives.insert(record, at: 0)
         persistArchives()
 
         do {
-            let (tempURL, _) = try await URLSession.shared.download(from: item.downloadURL)
-            updateArchive(id: record.id) { $0.state = .processing; $0.progress = 0.8 }
-            let processed = try await packageManager.processArchive(
-                sourceURL: tempURL,
-                id: record.id,
-                fallbackName: item.title,
-                policy: .portableClean
-            )
-            updateArchive(id: record.id) { rec in
-                rec.displayName = processed.info.displayName
-                rec.bundleIdentifier = processed.info.bundleIdentifier
-                rec.version = processed.info.version
-                rec.minimumOSVersion = processed.info.minimumOSVersion
-                rec.executableName = processed.info.executableName
-                rec.fileSizeBytes = processed.info.fileSizeBytes
-                rec.containsPersonalMetadata = processed.info.containsPersonalMetadata
-                rec.containsSinf = processed.info.containsSinf
-                rec.sha256Hex = processed.info.sha256Hex
-                rec.localIPAURL = processed.finalURL
-                rec.state = .ready
-                rec.progress = 1.0
+            let (tempURL, response) = try await URLSession.shared.download(from: url)
+            guard let http = response as? HTTPURLResponse, (200...299).contains(http.statusCode) else {
+                throw EngineCallError(code: "http_error", message: "Не удалось скачать файл с GitHub Releases.")
             }
+            if FileManager.default.fileExists(atPath: destURL.path) {
+                try FileManager.default.removeItem(at: destURL)
+            }
+            try FileManager.default.moveItem(at: tempURL, to: destURL)
+            let details = try await AppleseumCoreBridge.inspectIPA(path: destURL.path)
+            applyDetails(details, to: id, url: destURL)
         } catch {
-            updateArchive(id: record.id) { rec in
-                rec.state = .failed
-                rec.errorMessage = error.localizedDescription
+            updateArchive(id: id) {
+                $0.state = .failed
+                $0.errorMessage = error.localizedDescription
             }
         }
     }
 
-    /// Полный импорт локального .ipa: чтение реального Info.plist, проверка SC_Info и опциональная очистка iTunesMetadata.plist.
-    func importLocalIPA(from url: URL, policy: IPAExportPolicy) async {
+    func importLocalIPA(from url: URL, cleanMetadata: Bool) async {
         let scoped = url.startAccessingSecurityScopedResource()
         defer { if scoped { url.stopAccessingSecurityScopedResource() } }
 
         let id = UUID()
-        let fallbackName = url.deletingPathExtension().lastPathComponent
+        let fallback = url.deletingPathExtension().lastPathComponent
+        let destURL = ipaDir.appendingPathComponent("\(sanitizeFilename(fallback))-\(id.uuidString.prefix(6)).ipa")
+
         let record = IPAArchiveRecord(
             id: id,
-            displayName: fallbackName,
-            bundleIdentifier: "Чтение Info.plist…",
+            displayName: fallback,
+            bundleId: "Проверка архива…",
             version: "—",
-            minimumOSVersion: "—",
-            executableName: "",
+            build: "",
+            minimumOs: "—",
             sourceLabel: "Импорт .ipa",
-            exportPolicy: policy,
             state: .processing,
-            progress: 0.4,
             fileSizeBytes: 0,
-            containsPersonalMetadata: false,
-            containsSinf: false,
+            sha256: nil,
+            metadataPrivacy: "—",
+            portableManifest: "absent",
+            sinfCount: 0,
+            cryptId: 0,
+            localIPAURL: nil,
+            errorMessage: nil,
             createdAt: Date()
         )
         archives.insert(record, at: 0)
         persistArchives()
 
         do {
-            let processed = try await packageManager.processArchive(
-                sourceURL: url,
-                id: id,
-                fallbackName: fallbackName,
-                policy: policy
-            )
-            updateArchive(id: id) { rec in
-                rec.displayName = processed.info.displayName
-                rec.bundleIdentifier = processed.info.bundleIdentifier
-                rec.version = processed.info.version
-                rec.minimumOSVersion = processed.info.minimumOSVersion
-                rec.executableName = processed.info.executableName
-                rec.fileSizeBytes = processed.info.fileSizeBytes
-                rec.containsPersonalMetadata = processed.info.containsPersonalMetadata
-                rec.containsSinf = processed.info.containsSinf
-                rec.sha256Hex = processed.info.sha256Hex
-                rec.localIPAURL = processed.finalURL
-                rec.state = .ready
-                rec.progress = 1.0
+            if FileManager.default.fileExists(atPath: destURL.path) {
+                try FileManager.default.removeItem(at: destURL)
             }
+            try FileManager.default.copyItem(at: url, to: destURL)
+            let details: IPADetails
+            if cleanMetadata {
+                details = try await AppleseumCoreBridge.unbindIPA(srcPath: destURL.path, dstPath: destURL.path)
+            } else {
+                details = try await AppleseumCoreBridge.inspectIPA(path: destURL.path)
+            }
+            applyDetails(details, to: id, url: destURL)
         } catch {
-            updateArchive(id: id) { rec in
-                rec.state = .failed
-                rec.errorMessage = error.localizedDescription
+            updateArchive(id: id) {
+                $0.state = .failed
+                $0.errorMessage = error.localizedDescription
             }
         }
     }
 
-    func stripMetadata(for id: UUID) async {
+    func cleanMetadata(for id: UUID) async {
         guard let target = archives.first(where: { $0.id == id }),
               let url = target.localIPAURL else { return }
         do {
-            let updated = try await packageManager.stripPersonalMetadata(at: url)
-            updateArchive(id: id) { rec in
-                rec.exportPolicy = .portableClean
-                rec.containsPersonalMetadata = false
-                rec.fileSizeBytes = updated.fileSizeBytes
-                rec.sha256Hex = updated.sha256Hex
-            }
+            let details = try await AppleseumCoreBridge.unbindIPA(srcPath: url.path, dstPath: url.path)
+            applyDetails(details, to: id, url: url)
         } catch {
             updateArchive(id: id) { $0.errorMessage = error.localizedDescription }
         }
@@ -317,10 +276,31 @@ final class AppController {
     }
 
     func deleteArchive(id: UUID) {
-        guard let index = archives.firstIndex(where: { $0.id == id }) else { return }
-        let removed = archives.remove(at: index)
+        guard let idx = archives.firstIndex(where: { $0.id == id }) else { return }
+        let removed = archives.remove(at: idx)
         persistArchives()
-        Task { await packageManager.removePackage(at: removed.localIPAURL) }
+        if let url = removed.localIPAURL {
+            try? FileManager.default.removeItem(at: url)
+        }
+    }
+
+    private func applyDetails(_ details: IPADetails, to id: UUID, url: URL) {
+        updateArchive(id: id) { rec in
+            rec.displayName = details.displayName
+            rec.bundleId = details.bundleId
+            rec.version = details.version
+            rec.build = details.build
+            rec.minimumOs = details.minimumOs
+            rec.fileSizeBytes = details.sizeBytes
+            rec.sha256 = details.sha256
+            rec.metadataPrivacy = details.metadataPrivacy
+            rec.portableManifest = details.portableManifest
+            rec.sinfCount = details.sinfCount
+            rec.cryptId = details.cryptId
+            rec.localIPAURL = url
+            rec.state = .ready
+            rec.errorMessage = nil
+        }
     }
 
     private func updateArchive(id: UUID, mutate: (inout IPAArchiveRecord) -> Void) {
@@ -329,13 +309,21 @@ final class AppController {
         persistArchives()
     }
 
+    private func sanitizeFilename(_ raw: String) -> String {
+        let cleaned = raw
+            .replacingOccurrences(of: "/", with: "-")
+            .replacingOccurrences(of: ":", with: "-")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        return cleaned.isEmpty ? "app" : cleaned
+    }
+
     private func persistArchives() {
         guard let data = try? JSONEncoder().encode(archives) else { return }
-        UserDefaults.standard.set(data, forKey: "appleseum.archives.v2")
+        UserDefaults.standard.set(data, forKey: "appleseum.archives.v3")
     }
 
     private func loadPersistedArchives() {
-        guard let data = UserDefaults.standard.data(forKey: "appleseum.archives.v2"),
+        guard let data = UserDefaults.standard.data(forKey: "appleseum.archives.v3"),
               let saved = try? JSONDecoder().decode([IPAArchiveRecord].self, from: data) else { return }
         archives = saved
     }

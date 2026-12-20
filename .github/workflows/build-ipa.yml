@@ -29,6 +29,7 @@ on:
       - main
     paths:
       - "ios/**"
+      - "ios-engine/**"
       - ".github/workflows/build-ipa.yml"
     tags:
       - "v*"
@@ -38,9 +39,9 @@ permissions:
 
 jobs:
   build-ipa:
-    name: Build Appleseum IPA
+    name: Build Appleseum IPA (with real applekit Go core)
     runs-on: macos-latest
-    timeout-minutes: 25
+    timeout-minutes: 35
 
     steps:
       - name: Checkout repository
@@ -52,6 +53,42 @@ jobs:
           echo "Using Xcode: $LATEST_XCODE"
           sudo xcode-select -s "$LATEST_XCODE/Contents/Developer"
           xcodebuild -version
+
+      - name: Setup Go 1.27 (for real hyperion-cs/appleseum applekit)
+        uses: actions/setup-go@v5
+        with:
+          go-version: "1.27"
+          check-latest: true
+          cache: false
+
+      - name: Build real libappleseum.a from hyperion-cs/appleseum v1.2.1
+        run: |
+          set -euo pipefail
+          WORK_DIR="$RUNNER_TEMP/appleseum-go"
+          rm -rf "$WORK_DIR"
+          git clone --depth 1 --branch appleseum-v1.2.1 https://github.com/hyperion-cs/appleseum.git "$WORK_DIR"
+
+          mkdir -p "$WORK_DIR/iosbridge"
+          cp ios-engine/main.go "$WORK_DIR/iosbridge/main.go"
+
+          SDK_PATH="$(xcrun --sdk iphoneos --show-sdk-path)"
+          CLANG="$(xcrun --sdk iphoneos --find clang)"
+
+          mkdir -p ios/Vendor
+          (
+            cd "$WORK_DIR"
+            go version
+            GOOS=ios \
+            GOARCH=arm64 \
+            CGO_ENABLED=1 \
+            CC="$CLANG -isysroot $SDK_PATH -arch arm64 -miphoneos-version-min=18.0" \
+            CGO_CFLAGS="-isysroot $SDK_PATH -arch arm64 -miphoneos-version-min=18.0" \
+            CGO_LDFLAGS="-isysroot $SDK_PATH -arch arm64 -miphoneos-version-min=18.0" \
+            go build -buildmode=c-archive -trimpath -o "$GITHUB_WORKSPACE/ios/Vendor/libappleseum.a" ./iosbridge
+          )
+
+          cp ios/Vendor/libappleseum.h ios/Appleseum/Bridge/libappleseum.h
+          ls -lh ios/Vendor/libappleseum.a ios/Appleseum/Bridge/libappleseum.h
 
       - name: Install XcodeGen
         run: |
@@ -130,7 +167,6 @@ jobs:
           IPA_NAME="Appleseum-v${{ steps.meta.outputs.version }}-unsigned.ipa"
           (cd "$RUNNER_TEMP" && zip -qry "$OUT_DIR/$IPA_NAME" Payload)
           (cd "$OUT_DIR" && shasum -a 256 "$IPA_NAME" > "${IPA_NAME}.sha256")
-          echo "ipa_name=$IPA_NAME" >> "$GITHUB_OUTPUT"
           ls -lh "$OUT_DIR"
 
       - name: Import signing certificate & profile

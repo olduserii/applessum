@@ -5,12 +5,16 @@ struct RootTabView: View {
 
     var body: some View {
         TabView {
-            Tab("Поиск", systemImage: "magnifyingglass") {
-                CatalogView(controller: controller)
+            Tab("Покупки", systemImage: "bag") {
+                PurchasesView(controller: controller)
+            }
+
+            Tab("Магазин", systemImage: "square.grid.2x2") {
+                StoreView(controller: controller)
             }
 
             Tab("Аккаунт", systemImage: "person.crop.circle") {
-                AccountExportView(controller: controller)
+                AccountView(controller: controller)
             }
 
             Tab("Файлы IPA", systemImage: "archivebox") {
