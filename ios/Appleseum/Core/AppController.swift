@@ -12,6 +12,10 @@ final class AppController {
     var authError: String?
     var authErrorCode: String?
 
+    var drmKeyInfo: DrmKeyExportDTO?
+    var isFetchingDrmKey = false
+    var drmKeyError: String?
+
     var purchases: [AccountPurchase] = []
     var isPurchasesLoading = false
     var purchasesProgress: Double = 0
@@ -143,8 +147,26 @@ final class AppController {
         await vault.clearSession()
         account = nil
         purchases = []
+        drmKeyInfo = nil
+        drmKeyError = nil
         requiresTwoFactor = false
         authError = nil
+    }
+
+    func loadDrmKey() async {
+        guard account != nil else {
+            drmKeyError = "Сначала войдите в Apple Account."
+            return
+        }
+        isFetchingDrmKey = true
+        drmKeyError = nil
+        defer { isFetchingDrmKey = false }
+        do {
+            drmKeyInfo = try await AppleseumCoreBridge.exportDrmKey()
+            showToast("FairPlay DRM-ключ получен")
+        } catch {
+            drmKeyError = error.localizedDescription
+        }
     }
 
     /// Загружает ВСЕ покупки аккаунта (включая удалённые) через ph2.itunes.apple.com с прогрессом.
@@ -281,6 +303,16 @@ final class AppController {
                                     $0.speedBps = 0
                                 }
                                 details = try await AppleseumCoreBridge.inspectIPA(path: finalPath)
+                            } else if mode == .portable {
+                                self.updateArchive(id: id, persist: false) {
+                                    $0.state = .processing
+                                    $0.stageLabel = "Создание AppleseumManifest.json…"
+                                    $0.speedBps = 0
+                                }
+                                details = try await AppleseumCoreBridge.makePortableIPA(
+                                    srcPath: finalPath,
+                                    dstPath: finalPath
+                                )
                             } else {
                                 self.updateArchive(id: id, persist: false) {
                                     $0.state = .processing
@@ -553,6 +585,11 @@ final class AppController {
             let details: IPADetails
             if mode == .keepAll {
                 details = try await AppleseumCoreBridge.inspectIPA(path: destURL.path)
+            } else if mode == .portable {
+                details = try await AppleseumCoreBridge.makePortableIPA(
+                    srcPath: destURL.path,
+                    dstPath: destURL.path
+                )
             } else {
                 details = try await AppleseumCoreBridge.repackIPA(
                     srcPath: destURL.path,
@@ -577,34 +614,89 @@ final class AppController {
     }
 
     /// Создаёт копию IPA в нужном режиме перед экспортом (оригинал в библиотеке не изменяется).
-    func prepareExportFile(for record: IPAArchiveRecord, mode: IPAPackageMode, removePortable: Bool = false) async throws -> URL {
+    func prepareExportFile(
+        for record: IPAArchiveRecord,
+        mode: IPAExportMode,
+        drmKeyToken: String = "",
+        removePortable: Bool = false
+    ) async throws -> URL {
         guard let srcURL = record.localIPAURL else {
             throw EngineCallError(code: "missing_file", message: "Файл IPA не найден.")
         }
-        if mode == .keepAll && !removePortable {
+        if mode == .original && !removePortable {
             return srcURL
         }
         let exportDir = FileManager.default.temporaryDirectory.appendingPathComponent("AppleseumExports", isDirectory: true)
         try FileManager.default.createDirectory(at: exportDir, withIntermediateDirectories: true)
 
-        let suffix = removePortable ? "\(mode.fileSuffix)-no-manifest" : mode.fileSuffix
+        let trimmedToken = drmKeyToken.trimmingCharacters(in: .whitespacesAndNewlines)
+        let baseSuffix: String
+        switch mode {
+        case .forAccount:
+            baseSuffix = trimmedToken.isEmpty ? "account" : "custom-drm"
+        case .portable:
+            baseSuffix = "portable"
+        case .cleanMetadata:
+            baseSuffix = "clean-meta"
+        case .original:
+            baseSuffix = "original"
+        case .removeSinfs:
+            baseSuffix = "no-sinf"
+        }
+        let suffix = (removePortable && mode != .portable) ? "\(baseSuffix)-no-manifest" : baseSuffix
         let dstName = "\(sanitizeFilename(record.displayName))-v\(sanitizeFilename(record.version))-\(suffix).ipa"
         let dstURL = exportDir.appendingPathComponent(dstName)
         if FileManager.default.fileExists(atPath: dstURL.path) {
             try FileManager.default.removeItem(at: dstURL)
         }
 
-        _ = try await AppleseumCoreBridge.repackIPA(
-            srcPath: srcURL.path,
-            dstPath: dstURL.path,
-            options: RepackOptionsDTO(
-                cleanMetadata: mode.cleanMetadataFlag,
-                removeSinfs: mode.removeSinfsFlag,
-                removePortable: removePortable,
-                normalizeZip: true
+        switch mode {
+        case .forAccount:
+            _ = try await AppleseumCoreBridge.exportAccountIPA(
+                srcPath: srcURL.path,
+                dstPath: dstURL.path,
+                drmKeyToken: trimmedToken
             )
-        )
+        case .portable:
+            _ = try await AppleseumCoreBridge.makePortableIPA(
+                srcPath: srcURL.path,
+                dstPath: dstURL.path
+            )
+        case .cleanMetadata, .original, .removeSinfs:
+            _ = try await AppleseumCoreBridge.repackIPA(
+                srcPath: srcURL.path,
+                dstPath: dstURL.path,
+                options: RepackOptionsDTO(
+                    cleanMetadata: mode != .original,
+                    removeSinfs: mode == .removeSinfs,
+                    removePortable: removePortable,
+                    normalizeZip: true
+                )
+            )
+        }
         return dstURL
+    }
+
+    func makePortable(id: UUID) async {
+        guard let target = archives.first(where: { $0.id == id }),
+              let url = target.localIPAURL else { return }
+        updateArchive(id: id, persist: false) {
+            $0.state = .processing
+            $0.stageLabel = "Создание AppleseumManifest.json…"
+        }
+        do {
+            let details = try await AppleseumCoreBridge.makePortableIPA(
+                srcPath: url.path,
+                dstPath: url.path
+            )
+            applyDetails(details, to: id, url: url)
+            showToast("Создана переносимая копия")
+        } catch {
+            updateArchive(id: id) {
+                $0.state = .ready
+                $0.errorMessage = error.localizedDescription
+            }
+        }
     }
 
     func repackArchive(

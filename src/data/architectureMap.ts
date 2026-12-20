@@ -39,24 +39,24 @@ export const CORE_PRINCIPLES: CorePrinciple[] = [
   },
   {
     index: '04',
-    title: 'Режим сохранения SINF и метаданных (до загрузки и до экспорта)',
+    title: 'Синтез FairPlay SINF, Переносимые IPA и DRM-ключ (v1.2.1)',
     description:
-      'В «Покупках», при импорте и в новом листе «Экспорт .ipa» можно выбрать: сохранить личную копию (SINF + iTunesMetadata.plist), очистить метаданные (оставив SINF) или удалить SC_Info/*.sinf и метаданные. Экспорт создаёт копию и не изменяет оригинал в библиотеке.',
+      'Экспорт в режиме «Для аккаунта» синтезирует SC_Info/*.sinf из AppleseumManifest.json (appleseum-store или переносимый IPA) под ваш Apple Account или вставленный DRM-ключ через applekit/ipa.SynthesizeSinfsFromManifest + OpenSinfOverlay — после этого файлы запускаются на iOS при установке через S0n1c OTA.',
   },
 ];
 
 export const PORT_MAPPING: PortMappingRow[] = [
   {
-    component: 'Авторизация Apple Account',
-    originalLogic: 'applekit.Authenticator.SignIn (SRP-6a, ADI, uTLS, 2FA)',
-    swiftNative: 'libappleseum.a → Appleseum_SignIn + KeychainVault',
+    component: 'Авторизация Apple Account и DRM-ключ',
+    originalLogic: 'applekit.Authenticator.SignIn + FetchFairPlayKeys',
+    swiftNative: 'libappleseum.a → SignIn + ExportDrmKey + KeychainVault',
     statusLabel: '1-в-1 (Go core)',
     targetFile: 'ios-engine/main.go',
   },
   {
     component: 'Загрузка с Apple CDN',
     originalLogic: 'client.Download(ctx, id, ver, out, progress)',
-    swiftNative: 'StartDownloadIPA + GetTransfer + CancelTransfer + RepackIpa',
+    swiftNative: 'StartDownloadIPA + GetTransfer + CancelTransfer + MakePortableIPA',
     statusLabel: 'МБ/с · Режим SINF',
     targetFile: 'Appleseum/Core/AppController.swift',
   },
@@ -70,7 +70,7 @@ export const PORT_MAPPING: PortMappingRow[] = [
   {
     component: 'История покупок и удалённые',
     originalLogic: 'ph2.itunes.apple.com (client.Catalog progress)',
-    swiftNative: 'PurchasesView + выбор режима IPA до загрузки',
+    swiftNative: 'PurchasesView + выбор режима (SINF / Переносимый)',
     statusLabel: '1-в-1 (Go core)',
     targetFile: 'Appleseum/Views/PurchasesView.swift',
   },
@@ -82,9 +82,9 @@ export const PORT_MAPPING: PortMappingRow[] = [
     targetFile: 'Appleseum/Views/StoreView.swift',
   },
   {
-    component: 'Экспорт, инспектор и перепаковка .ipa',
-    originalLogic: 'applekit/ipa.InspectDetails + RepackIpa',
-    swiftNative: 'DownloadsView + лист «Экспорт .ipa» + «Инспектор IPA»',
+    component: 'Экспорт, синтез SINF и инспектор IPA',
+    originalLogic: 'InspectDetails + RepackIpa + SynthesizeSinfs + OpenSinfOverlay',
+    swiftNative: 'DownloadsView + ExportAccountIPA + MakePortableIPA',
     statusLabel: '1-в-1 (Go core)',
     targetFile: 'Appleseum/Views/DownloadsView.swift',
   },
@@ -92,22 +92,28 @@ export const PORT_MAPPING: PortMappingRow[] = [
 
 export const ENGINEERING_NOTES: EngineeringNote[] = [
   {
-    title: 'Исправление ошибки сборки GitHub Actions (Step 10, exit code 65)',
-    summary: 'Сборка 2704 падала на xcodebuild при строгом режиме SWIFT_VERSION: "6.0".',
+    title: 'Сборка 2706: синтез FairPlay SINF («Для аккаунта») для appleseum-store и S0n1c OTA',
+    summary: 'Устраняет вылет на запуске приложений с cryptId = 1 без SC_Info/*.sinf.',
     detail:
-      'Сборка libappleseum.a (Go 1.27) и XcodeGen проходили успешно. В сборке 2704 появился StoreDownloadManager, который создавался прямо в AppController.init() с [weak self], что в сочетании с SWIFT_VERSION: "6.0" вызывало ошибку изоляции/инициализации. В сборке 2705 проект переведён на SWIFT_VERSION: "5.0" + minimal, StoreDownloadManager создаётся лениво через ensureStoreDownloader() без захвата self в init(), URLSession также инициализируется лениво, а все колбэки переведены на immutable let и lock.withLock.',
+      'Внешние установщики вроде s0n1c.ca/ipa-installer не умеют читать AppleseumManifest.json и не синтезируют SC_Info/*.sinf. Теперь при экспорте в режиме «Для аккаунта (вшить SINF)» вызывается Appleseum_ExportAccountIPA (FetchFairPlayKeys + SynthesizeSinfsFromManifest + OpenSinfOverlay), записывая валидный SINF для вашего Apple ID или чужого DRM-ключа. Устройству с iOS достаточно иметь вход в этот Apple ID в разделе «Медиаматериалы и покупки».',
   },
   {
-    title: 'Выбор «сохранять DRM/SINF или нет» до загрузки и до экспорта',
-    summary: 'Реальные возможности applekit/ipa v1.2.1 без ложной расшифровки FairPlay.',
+    title: 'Экспорт FairPlay DRM-ключа без пароля (Appleseum_ExportDrmKey)',
+    summary: 'Совместимый с hyperion-cs/appleseum Base64-токен и JSON-пакет.',
     detail:
-      'Оригинальный hyperion-cs/appleseum не расшифровывает FairPlay (cryptId = 1), а управляет метаданными владельца (iTunesMetadata.plist) и файлами привязки SC_Info/*.sinf (а также PortableManifest). Теперь в «Покупках», импорте и листе «Экспорт .ipa» доступны 3 режима: «Личная (с SINF)», «Без метаданных» (CleanMetadata + NormalizeZip) и «Без SINF» (CleanMetadata + RemoveSinfs + предупреждение для cryptId = 1). Экспорт создаёт отдельную временную копию, не перезаписывая файл в библиотеке.',
+      'Во вкладке «Аккаунт» можно получить и скопировать FairPlay DRM-ключ (DSID, User Key ID и ModelKey) без передачи пароля Apple ID. На другом устройстве этот токен вставляется в листе «Экспорт .ipa» → «Для аккаунта» → «Чужой DRM-ключ».',
   },
   {
-    title: 'Живой загрузчик для Apple Account и Appleseum Store',
-    summary: 'Полоса прогресса, МБ/с, ETA, Отмена и Повтор.',
+    title: 'Создание переносимых IPA (AppleseumManifest.json)',
+    summary: 'ExtractSinfRecipeFromKeys + EncodePortableManifest + RepackIpa.',
     detail:
-      'В StoreDownloadManager используется URLSessionDownloadDelegate с EWMA-скоростью, таймаутами и проверкой SHA-256. Для Apple Account Swift опрашивает Appleseum_GetTransfer каждые 250 мс и показывает этап, скачанные мегабайты, скорость и оставшееся время.',
+      'Для ваших покупок из App Store доступен режим «Переносимый» (в «Покупках», импорте, «Инспекторе IPA» и экспорте). Он извлекает рецепты FairPlay, удаляет привязанный SINF и данные владельца, сохраняя AppleseumManifest.json для последующего синтеза под любой аккаунт.',
+  },
+  {
+    title: 'Исправление ошибки сборки GitHub Actions (SWIFT_VERSION: "5.0")',
+    summary: 'Стабильная сборка libappleseum.a + XcodeGen без concurrency-ошибок Swift 6.',
+    detail:
+      'Проект использует SWIFT_VERSION: "5.0" + minimal, ленивый StoreDownloadManager (без захвата self в init()), immutable let колбэки и lock.withLock.',
   },
   {
     title: 'Что намеренно НЕ переносилось по вашему запросу',

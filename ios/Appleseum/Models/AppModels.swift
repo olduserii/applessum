@@ -148,9 +148,19 @@ struct IPADetails: Codable, Sendable {
     let certExpired: Bool
 }
 
+struct DrmKeyExportDTO: Codable, Sendable, Equatable {
+    let token: String
+    let json: String
+    let dsid: String
+    let userHex: String
+    let keyCount: Int
+    let label: String
+}
+
 enum IPAPackageMode: String, CaseIterable, Identifiable, Codable, Sendable {
     case keepAll
     case cleanMetadata
+    case portable
     case removeSinfs
 
     var id: String { rawValue }
@@ -159,6 +169,7 @@ enum IPAPackageMode: String, CaseIterable, Identifiable, Codable, Sendable {
         switch self {
         case .keepAll: return "Личная (с SINF)"
         case .cleanMetadata: return "Без метаданных"
+        case .portable: return "Переносимый"
         case .removeSinfs: return "Без SINF"
         }
     }
@@ -167,7 +178,8 @@ enum IPAPackageMode: String, CaseIterable, Identifiable, Codable, Sendable {
         switch self {
         case .keepAll: return "Личная копия (сохранить SINF и метаданные)"
         case .cleanMetadata: return "Очистить метаданные (оставить SINF)"
-        case .removeSinfs: return "Удалить SINF и метаданные (без DRM-привязки)"
+        case .portable: return "Переносимый IPA (AppleseumManifest.json)"
+        case .removeSinfs: return "Удалить SINF и метаданные (без привязки)"
         }
     }
 
@@ -177,8 +189,10 @@ enum IPAPackageMode: String, CaseIterable, Identifiable, Codable, Sendable {
             return "Сохраняет оригинальный iTunesMetadata.plist и SC_Info/*.sinf для установки под тем же Apple Account."
         case .cleanMetadata:
             return "Удаляет email, DSID и данные владельца из iTunesMetadata.plist, оставляя FairPlay SINF и нормализуя ZIP."
+        case .portable:
+            return "Извлекает рецепты FairPlay в AppleseumManifest.json, удаляет привязанный SINF и данные владельца — потом можно вшить SINF под любой Apple Account."
         case .removeSinfs:
-            return "Удаляет данные аккаунта и SC_Info/*.sinf. Внимание: зашифрованные приложения (cryptId = 1) не запустятся без ключа FairPlay или переподписи."
+            return "Удаляет данные аккаунта и SC_Info/*.sinf. Внимание: зашифрованные приложения (cryptId = 1) не запустятся без синтеза SINF или переподписи."
         }
     }
 
@@ -186,12 +200,58 @@ enum IPAPackageMode: String, CaseIterable, Identifiable, Codable, Sendable {
         switch self {
         case .keepAll: return "original"
         case .cleanMetadata: return "clean-meta"
+        case .portable: return "portable"
         case .removeSinfs: return "no-sinf"
         }
     }
 
     var cleanMetadataFlag: Bool { self != .keepAll }
-    var removeSinfsFlag: Bool { self == .removeSinfs }
+    var removeSinfsFlag: Bool { self == .removeSinfs || self == .portable }
+}
+
+enum IPAExportMode: String, CaseIterable, Identifiable, Sendable {
+    case forAccount
+    case portable
+    case cleanMetadata
+    case original
+    case removeSinfs
+
+    var id: String { rawValue }
+
+    var shortTitle: String {
+        switch self {
+        case .forAccount: return "Для аккаунта"
+        case .portable: return "Переносимый"
+        case .cleanMetadata: return "Без мет."
+        case .original: return "Оригинал"
+        case .removeSinfs: return "Без SINF"
+        }
+    }
+
+    var title: String {
+        switch self {
+        case .forAccount: return "Для аккаунта (вшить SC_Info/*.sinf)"
+        case .portable: return "Переносимый (AppleseumManifest.json)"
+        case .cleanMetadata: return "Очистить метаданные (оставить SINF)"
+        case .original: return "Исходный файл из библиотеки"
+        case .removeSinfs: return "Удалить SINF и метаданные"
+        }
+    }
+
+    var explanation: String {
+        switch self {
+        case .forAccount:
+            return "Синтезирует SC_Info/*.sinf из AppleseumManifest.json под ваш Apple Account (или вставленный DRM-ключ) и очищает лишние метаданные. Такой .ipa запускается на iOS после установки через S0n1c OTA."
+        case .portable:
+            return "Создаёт чистый архив с AppleseumManifest.json без SINF и данных аккаунта (как в appleseum-store)."
+        case .cleanMetadata:
+            return "Удаляет email и DSID владельца из iTunesMetadata.plist, оставляя текущий SINF и нормализуя ZIP."
+        case .original:
+            return "Отдаёт текущий .ipa из библиотеки без дополнительной перепаковки."
+        case .removeSinfs:
+            return "Удаляет данные аккаунта и SC_Info/*.sinf. Зашифрованные файлы (cryptId = 1) без синтеза SINF или переподписи на iOS не запустятся."
+        }
+    }
 }
 
 enum PackageState: String, Codable, Sendable {

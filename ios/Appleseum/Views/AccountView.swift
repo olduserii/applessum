@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 
 struct AccountView: View {
     @Bindable var controller: AppController
@@ -16,6 +17,50 @@ struct AccountView: View {
                         LabeledContent("Apple ID", value: account.Email)
                         LabeledContent("Страна", value: account.Country)
                         LabeledContent("Storefront", value: account.StoreFront)
+                    }
+
+                    Section {
+                        if let keyInfo = controller.drmKeyInfo {
+                            LabeledContent("DSID", value: keyInfo.dsid)
+                            LabeledContent("User Key ID", value: keyInfo.userHex)
+                            LabeledContent("FairPlay ключей", value: "\(keyInfo.keyCount)")
+
+                            Button {
+                                UIPasteboard.general.string = keyInfo.token
+                                controller.showToast("DRM-токен скопирован")
+                            } label: {
+                                Label("Скопировать DRM-токен (Base64)", systemImage: "doc.on.doc")
+                            }
+
+                            Button("Обновить DRM-ключ") {
+                                Task { await controller.loadDrmKey() }
+                            }
+                            .disabled(controller.isFetchingDrmKey)
+                        } else {
+                            Button {
+                                Task { await controller.loadDrmKey() }
+                            } label: {
+                                if controller.isFetchingDrmKey {
+                                    HStack(spacing: 8) {
+                                        ProgressView()
+                                        Text("Загрузка FairPlay DRM-ключа…")
+                                    }
+                                } else {
+                                    Label("Получить FairPlay DRM-ключ", systemImage: "key.fill")
+                                }
+                            }
+                            .disabled(controller.isFetchingDrmKey)
+                        }
+
+                        if let drmErr = controller.drmKeyError {
+                            Text(drmErr)
+                                .font(.footnote)
+                                .foregroundStyle(.red)
+                        }
+                    } header: {
+                        Text("FairPlay DRM-ключ (перенос)")
+                    } footer: {
+                        Text("Токен содержит публично переносимый FairPlay-ключ вашего аккаунта без пароля. Другой пользователь может вставить этот токен при экспорте IPA в режиме «Для аккаунта».")
                     }
 
                     Section {

@@ -59,7 +59,7 @@ struct StoreView: View {
                     } header: {
                         Text("Appleseum Store · \(filteredApps.count)")
                     } footer: {
-                        Text("Архивы из appleseum-store публикуются очищенными (index.v2.yaml). Настроить SINF или удалить AppleseumManifest.json можно перед экспортом во вкладке «Файлы IPA».")
+                        Text("Архивы из appleseum-store содержат AppleseumManifest.json без SINF. Перед установкой (например, через S0n1c) откройте «Файлы IPA» → «Экспорт .ipa» → «Для аккаунта», чтобы вшить SC_Info/*.sinf под ваш Apple Account.")
                     }
                 }
             }

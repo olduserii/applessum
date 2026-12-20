@@ -198,6 +198,37 @@ enum AppleseumCoreBridge {
         }.value
     }
 
+    static func exportDrmKey() async throws -> DrmKeyExportDTO {
+        try await Task.detached(priority: .userInitiated) {
+            let raw = consumeCString(Appleseum_ExportDrmKey())
+            return try decodeResult(raw, as: DrmKeyExportDTO.self)
+        }.value
+    }
+
+    static func exportAccountIPA(srcPath: String, dstPath: String, drmKeyToken: String) async throws -> IPADetails {
+        try await Task.detached(priority: .userInitiated) {
+            let raw = withMutableCString(srcPath) { s in
+                withMutableCString(dstPath) { d in
+                    withMutableCString(drmKeyToken) { k in
+                        consumeCString(Appleseum_ExportAccountIPA(s, d, k))
+                    }
+                }
+            }
+            return try decodeResult(raw, as: IPADetails.self)
+        }.value
+    }
+
+    static func makePortableIPA(srcPath: String, dstPath: String) async throws -> IPADetails {
+        try await Task.detached(priority: .userInitiated) {
+            let raw = withMutableCString(srcPath) { s in
+                withMutableCString(dstPath) { d in
+                    consumeCString(Appleseum_MakePortableIPA(s, d))
+                }
+            }
+            return try decodeResult(raw, as: IPADetails.self)
+        }.value
+    }
+
     static func fetchStoreIndex(cacheDir: String) async throws -> [StoreCatalogApp] {
         try await Task.detached(priority: .userInitiated) {
             let raw = withMutableCString(cacheDir) { consumeCString(Appleseum_FetchStoreIndex($0)) }

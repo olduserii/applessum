@@ -19,25 +19,60 @@ import { AppIconMark } from './AppIconMark';
 
 type SimTab = 'purchases' | 'store' | 'account' | 'files';
 type PurchaseFilter = 'all' | 'delisted' | 'active';
-type PackageMode = 'keepAll' | 'cleanMetadata' | 'removeSinfs';
+type PackageMode = 'keepAll' | 'cleanMetadata' | 'portable' | 'removeSinfs';
+type ExportMode = 'forAccount' | 'portable' | 'cleanMetadata' | 'keepAll' | 'removeSinfs';
 
 const PACKAGE_MODE_META: Record<PackageMode, { short: string; title: string; note: string; suffix: string }> = {
   keepAll: {
-    short: 'Личная (с SINF)',
+    short: 'Личная',
     title: 'Сохранить SINF и метаданные аккаунта',
     note: 'Оригинальный iTunesMetadata.plist и SC_Info/*.sinf сохраняются без изменений.',
     suffix: 'original',
   },
   cleanMetadata: {
-    short: 'Без метаданных',
+    short: 'Без мет.',
     title: 'Очистить iTunesMetadata.plist (оставить SINF)',
     note: 'Удаляет email/DSID владельца и нормализует ZIP, сохраняя FairPlay SINF.',
     suffix: 'clean-meta',
   },
+  portable: {
+    short: 'Переносимый',
+    title: 'Переносимый IPA (AppleseumManifest.json)',
+    note: 'Сохраняет рецепты в AppleseumManifest.json и убирает SINF для синтеза под другой Apple ID.',
+    suffix: 'portable',
+  },
   removeSinfs: {
     short: 'Без SINF',
-    title: 'Удалить SINF и метаданные (без DRM-привязки)',
-    note: 'Зашифрованный файл (cryptId = 1) не запустится без ключа FairPlay или переподписи.',
+    title: 'Удалить SINF и метаданные',
+    note: 'Зашифрованный файл (cryptId = 1) не запустится без синтеза SINF или переподписи.',
+    suffix: 'no-sinf',
+  },
+};
+
+const EXPORT_MODE_META: Record<ExportMode, { short: string; note: string; suffix: string }> = {
+  forAccount: {
+    short: 'Для аккаунта (SINF)',
+    note: 'Синтезирует SC_Info/*.sinf из AppleseumManifest.json под выбранный Apple ID или DRM-ключ — готово к установке через S0n1c.',
+    suffix: 'account',
+  },
+  portable: {
+    short: 'Переносимый',
+    note: 'Создаёт чистый архив с AppleseumManifest.json без SINF и метаданных владельца.',
+    suffix: 'portable',
+  },
+  cleanMetadata: {
+    short: 'Без метаданных',
+    note: 'Удаляет email/DSID из iTunesMetadata.plist, сохраняя текущий SINF.',
+    suffix: 'clean-meta',
+  },
+  keepAll: {
+    short: 'Оригинал',
+    note: 'Отдаёт текущий .ipa из библиотеки без перепаковки.',
+    suffix: 'original',
+  },
+  removeSinfs: {
+    short: 'Без SINF',
+    note: 'Зашифрованный бинарник (cryptId = 1) без синтеза SINF или переподписи не запустится на iOS.',
     suffix: 'no-sinf',
   },
 };
@@ -166,7 +201,10 @@ export function IOSSimulator({ onNotify }: IOSSimulatorProps) {
 
   const [packageMode, setPackageMode] = useState<PackageMode>('cleanMetadata');
   const [exporting, setExporting] = useState<SimArchive | null>(null);
-  const [exportMode, setExportMode] = useState<PackageMode>('cleanMetadata');
+  const [exportMode, setExportMode] = useState<ExportMode>('forAccount');
+  const [exportUseCustomDrm, setExportUseCustomDrm] = useState(false);
+  const [exportDrmToken, setExportDrmToken] = useState('');
+  const [drmCopied, setDrmCopied] = useState(false);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editDraft, setEditDraft] = useState('');
 
@@ -282,8 +320,8 @@ export function IOSSimulator({ onNotify }: IOSSimulatorProps) {
         downloading: true,
         source: app.delisted ? 'Покупки (удалено)' : 'Покупки Apple',
         metadataPrivacy: packageMode === 'keepAll' ? 'account' : 'absent',
-        portableManifest: 'absent',
-        sinfCount: packageMode === 'removeSinfs' ? 0 : 1,
+        portableManifest: packageMode === 'portable' ? 'valid' : 'absent',
+        sinfCount: packageMode === 'removeSinfs' || packageMode === 'portable' ? 0 : 1,
         cryptId: 1,
         shaShort: Math.random().toString(16).slice(2, 18),
       },
@@ -342,8 +380,8 @@ export function IOSSimulator({ onNotify }: IOSSimulatorProps) {
         downloading: false,
         source: 'Импорт .ipa',
         metadataPrivacy: packageMode === 'keepAll' ? 'account' : 'absent',
-        portableManifest: 'absent',
-        sinfCount: packageMode === 'removeSinfs' ? 0 : 1,
+        portableManifest: packageMode === 'portable' ? 'valid' : 'absent',
+        sinfCount: packageMode === 'removeSinfs' || packageMode === 'portable' ? 0 : 1,
         cryptId: 1,
         shaShort: Math.random().toString(16).slice(2, 18),
       },
@@ -440,13 +478,13 @@ export function IOSSimulator({ onNotify }: IOSSimulatorProps) {
                     <div className="text-[10px] font-medium text-[#94A3B8] uppercase tracking-wide px-0.5">
                       Режим сохранения IPA
                     </div>
-                    <div className="grid grid-cols-3 gap-1 bg-black/40 p-1 rounded-xl">
-                      {(['keepAll', 'cleanMetadata', 'removeSinfs'] as PackageMode[]).map((m) => (
+                    <div className="grid grid-cols-4 gap-1 bg-black/40 p-1 rounded-xl">
+                      {(['keepAll', 'cleanMetadata', 'portable', 'removeSinfs'] as PackageMode[]).map((m) => (
                         <button
                           key={m}
                           type="button"
                           onClick={() => setPackageMode(m)}
-                          className={`py-1.5 px-1 text-[10px] font-medium rounded-lg cursor-pointer transition-colors ${
+                          className={`py-1.5 px-1 text-[9.5px] font-medium rounded-lg cursor-pointer transition-colors truncate ${
                             packageMode === m ? 'bg-[#0A84FF] text-white' : 'text-[#94A3B8]'
                           }`}
                         >
@@ -635,6 +673,27 @@ export function IOSSimulator({ onNotify }: IOSSimulatorProps) {
                   >
                     {requires2FA ? 'Подтвердить 2FA' : 'Войти'}
                   </button>
+
+                  <div className="bg-[#1C1C1E] rounded-2xl p-3.5 border border-white/10 space-y-2">
+                    <div className="flex items-center justify-between">
+                      <span className="text-[11px] font-semibold text-white">FairPlay DRM-ключ (перенос)</span>
+                      <span className="text-[10px] font-mono text-[#94A3B8]">Appleseum_ExportDrmKey</span>
+                    </div>
+                    <p className="text-[11px] text-[#94A3B8] leading-snug">
+                      После входа можно скопировать Base64-токен FairPlay DRM-ключа без пароля, чтобы вшивать SINF под этот аккаунт на другом устройстве.
+                    </p>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setDrmCopied(true);
+                        pushLog('Appleseum_ExportDrmKey() → ok (Base64 PortableDrmKey)');
+                        onNotify('Демо DRM-токен скопирован (в реальном .ipa вызывается FetchFairPlayKeys)');
+                      }}
+                      className="w-full py-2 rounded-xl bg-[#3A3A3C] text-xs font-medium text-white cursor-pointer"
+                    >
+                      {drmCopied ? 'DRM-токен скопирован (Base64)' : 'Получить и скопировать DRM-ключ'}
+                    </button>
+                  </div>
                 </div>
               )}
 
@@ -644,13 +703,13 @@ export function IOSSimulator({ onNotify }: IOSSimulatorProps) {
                     <div className="text-[10px] font-medium text-[#94A3B8] uppercase tracking-wide">
                       Режим импорта (applekit/ipa)
                     </div>
-                    <div className="grid grid-cols-3 gap-1 bg-black/40 p-1 rounded-xl">
-                      {(['keepAll', 'cleanMetadata', 'removeSinfs'] as PackageMode[]).map((m) => (
+                    <div className="grid grid-cols-4 gap-1 bg-black/40 p-1 rounded-xl">
+                      {(['keepAll', 'cleanMetadata', 'portable', 'removeSinfs'] as PackageMode[]).map((m) => (
                         <button
                           key={m}
                           type="button"
                           onClick={() => setPackageMode(m)}
-                          className={`py-1.5 px-1 text-[10px] font-medium rounded-lg cursor-pointer transition-colors ${
+                          className={`py-1.5 px-1 text-[9.5px] font-medium rounded-lg cursor-pointer transition-colors truncate ${
                             packageMode === m ? 'bg-[#0A84FF] text-white' : 'text-[#94A3B8]'
                           }`}
                         >
@@ -770,7 +829,15 @@ export function IOSSimulator({ onNotify }: IOSSimulatorProps) {
                               <button
                                 type="button"
                                 onClick={() => {
-                                  setExportMode(a.metadataPrivacy === 'account' ? 'cleanMetadata' : 'keepAll');
+                                  setExportMode(
+                                    a.portableManifest === 'valid'
+                                      ? 'forAccount'
+                                      : a.metadataPrivacy === 'account'
+                                        ? 'cleanMetadata'
+                                        : 'keepAll'
+                                  );
+                                  setExportUseCustomDrm(false);
+                                  setExportDrmToken('');
                                   setExporting(a);
                                 }}
                                 className="flex-1 inline-flex items-center justify-center gap-1.5 py-1.5 text-[11px] font-semibold bg-[#0A84FF] text-white rounded-lg cursor-pointer"
@@ -812,44 +879,87 @@ export function IOSSimulator({ onNotify }: IOSSimulatorProps) {
                     </button>
                   </div>
                   <div className="text-[11px] font-mono text-[#94A3B8]">
-                    {exporting.displayName} v{exporting.version} · SINF: {exporting.sinfCount} · cryptId: {exporting.cryptId}
+                    {exporting.displayName} v{exporting.version} · Portable: {exporting.portableManifest} · SINF: {exporting.sinfCount}
                   </div>
-                  <div className="grid grid-cols-3 gap-1 bg-black/40 p-1 rounded-xl">
-                    {(['keepAll', 'cleanMetadata', 'removeSinfs'] as PackageMode[]).map((m) => (
-                      <button
-                        key={m}
-                        type="button"
-                        onClick={() => setExportMode(m)}
-                        className={`py-1.5 px-1 text-[10px] font-medium rounded-lg cursor-pointer ${
-                          exportMode === m ? 'bg-[#0A84FF] text-white' : 'text-[#94A3B8]'
-                        }`}
-                      >
-                        {PACKAGE_MODE_META[m].short}
-                      </button>
+                  <select
+                    value={exportMode}
+                    onChange={(e) => setExportMode(e.target.value as ExportMode)}
+                    className="w-full px-3 py-2 text-xs bg-black/50 text-white rounded-xl border border-white/15"
+                    aria-label="Режим экспорта"
+                  >
+                    {(['forAccount', 'portable', 'cleanMetadata', 'keepAll', 'removeSinfs'] as ExportMode[]).map((m) => (
+                      <option key={m} value={m}>
+                        {EXPORT_MODE_META[m].short}
+                      </option>
                     ))}
-                  </div>
+                  </select>
+                  {exportMode === 'forAccount' && (
+                    <div className="space-y-2 bg-black/30 p-2.5 rounded-xl border border-white/10">
+                      <div className="grid grid-cols-2 gap-1 bg-black/40 p-1 rounded-lg">
+                        <button
+                          type="button"
+                          onClick={() => setExportUseCustomDrm(false)}
+                          className={`py-1 text-[10px] font-medium rounded-md cursor-pointer ${
+                            !exportUseCustomDrm ? 'bg-[#0A84FF] text-white' : 'text-[#94A3B8]'
+                          }`}
+                        >
+                          Текущий Apple ID
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setExportUseCustomDrm(true)}
+                          className={`py-1 text-[10px] font-medium rounded-md cursor-pointer ${
+                            exportUseCustomDrm ? 'bg-[#0A84FF] text-white' : 'text-[#94A3B8]'
+                          }`}
+                        >
+                          Чужой DRM-ключ
+                        </button>
+                      </div>
+                      {exportUseCustomDrm && (
+                        <input
+                          type="text"
+                          value={exportDrmToken}
+                          onChange={(e) => setExportDrmToken(e.target.value)}
+                          placeholder="Вставьте Base64-токен DRM-ключа…"
+                          className="w-full px-2.5 py-1.5 text-[10px] font-mono bg-black text-white rounded-lg border border-white/15"
+                        />
+                      )}
+                    </div>
+                  )}
                   <p
                     className={`text-[11px] leading-snug ${
                       exportMode === 'removeSinfs' && exporting.cryptId === 1 ? 'text-[#FDBA74]' : 'text-[#94A3B8]'
                     }`}
                   >
-                    {PACKAGE_MODE_META[exportMode].note}
+                    {EXPORT_MODE_META[exportMode].note}
                   </p>
                   <button
                     type="button"
                     onClick={() => {
-                      const fname = `${exporting.displayName}-v${exporting.version}-${PACKAGE_MODE_META[exportMode].suffix}.ipa`;
-                      pushLog(
-                        exportMode === 'keepAll'
-                          ? `ShareLink(original): ${fname}`
-                          : `RepackIpa(cleanMetadata=true, removeSinfs=${exportMode === 'removeSinfs'}, normalizeZip=true) → ShareLink: ${fname}`
-                      );
+                      const fname = `${exporting.displayName}-v${exporting.version}-${EXPORT_MODE_META[exportMode].suffix}.ipa`;
+                      if (exportMode === 'forAccount') {
+                        pushLog(
+                          `Appleseum_ExportAccountIPA("${fname}", customDrm=${exportUseCustomDrm}) → SynthesizeSinfsFromManifest + OpenSinfOverlay (sinf=1)`
+                        );
+                      } else if (exportMode === 'portable') {
+                        pushLog(`Appleseum_MakePortableIPA("${fname}") → AppleseumManifest.json`);
+                      } else if (exportMode === 'keepAll') {
+                        pushLog(`ShareLink(original): ${fname}`);
+                      } else {
+                        pushLog(
+                          `RepackIpa(cleanMetadata=true, removeSinfs=${exportMode === 'removeSinfs'}, normalizeZip=true) → ShareLink: ${fname}`
+                        );
+                      }
                       onNotify(`Подготовлено: ${fname}`);
                       setExporting(null);
                     }}
                     className="w-full py-2.5 rounded-xl bg-[#0A84FF] text-xs font-semibold text-white cursor-pointer"
                   >
-                    {exportMode === 'keepAll' ? 'Поделиться оригиналом' : 'Подготовить копию и поделиться'}
+                    {exportMode === 'forAccount'
+                      ? 'Синтезировать SINF и поделиться'
+                      : exportMode === 'keepAll'
+                        ? 'Поделиться оригиналом'
+                        : 'Подготовить копию и поделиться'}
                   </button>
                 </div>
               </div>

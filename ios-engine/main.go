@@ -9,6 +9,8 @@ import (
 	"archive/zip"
 	"context"
 	"crypto/sha256"
+	"encoding/base64"
+	"encoding/binary"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -18,6 +20,7 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -220,6 +223,8 @@ type engineState struct {
 	dataDir         string
 	auth            *applekit.Authenticator
 	client          *applekit.Client
+	drmKeys         *applekit.FairPlayAccountKeys
+	drmKeysOwner    string
 	catalogLoading  bool
 	catalogProgress float64
 	transfers       map[string]*activeTransfer
@@ -227,6 +232,28 @@ type engineState struct {
 
 var engine = &engineState{
 	transfers: make(map[string]*activeTransfer),
+}
+
+type portableKeyJSON struct {
+	Id  uint32 `json:"id"`
+	Key string `json:"key"`
+}
+
+type portableDrmPayload struct {
+	V     int               `json:"v"`
+	Dsid  string            `json:"dsid"`
+	User  string            `json:"user"`
+	Keys  []portableKeyJSON `json:"keys"`
+	Label string            `json:"label,omitempty"`
+}
+
+type drmKeyExportDTO struct {
+	Token    string `json:"token"`
+	Json     string `json:"json"`
+	Dsid     string `json:"dsid"`
+	UserHex  string `json:"userHex"`
+	KeyCount int    `json:"keyCount"`
+	Label    string `json:"label"`
 }
 
 func encodeC(resp jsonResponse) *C.char {
@@ -471,7 +498,181 @@ func Appleseum_SignOut() *C.char {
 		engine.client.ForgetSecrets()
 		engine.client = nil
 	}
+	if engine.drmKeys != nil {
+		engine.drmKeys.Clear()
+		engine.drmKeys = nil
+	}
+	engine.drmKeysOwner = ""
 	return encodeC(jsonResponse{Ok: true})
+}
+
+func cloneFairPlayKeys(src applekit.FairPlayAccountKeys) applekit.FairPlayAccountKeys {
+	keysCopy := make([]applekit.FairPlayKey, len(src.Keys))
+	copy(keysCopy, src.Keys)
+	return applekit.FairPlayAccountKeys{
+		Dsid: src.Dsid,
+		User: src.User,
+		Keys: keysCopy,
+	}
+}
+
+func decodePortableDrmToken(input string) (applekit.FairPlayAccountKeys, error) {
+	trimmed := strings.TrimSpace(input)
+	if trimmed == "" {
+		return applekit.FairPlayAccountKeys{}, errors.New("пустой FairPlay DRM-ключ")
+	}
+	var rawJSON []byte
+	if strings.HasPrefix(trimmed, "{") {
+		rawJSON = []byte(trimmed)
+	} else {
+		decoded, err := base64.StdEncoding.DecodeString(trimmed)
+		if err != nil {
+			decoded, err = base64.RawStdEncoding.DecodeString(trimmed)
+		}
+		if err != nil {
+			return applekit.FairPlayAccountKeys{}, fmt.Errorf("некорректный base64 DRM-ключа: %w", err)
+		}
+		rawJSON = decoded
+	}
+	defer clear(rawJSON)
+
+	var doc portableDrmPayload
+	if err := json.Unmarshal(rawJSON, &doc); err != nil {
+		return applekit.FairPlayAccountKeys{}, fmt.Errorf("некорректный JSON DRM-ключа: %w", err)
+	}
+	if doc.V != 1 || len(doc.Keys) == 0 {
+		return applekit.FairPlayAccountKeys{}, errors.New("неподдерживаемый формат DRM-ключа")
+	}
+	dsid, err := strconv.ParseUint(strings.TrimSpace(doc.Dsid), 10, 64)
+	if err != nil || dsid == 0 {
+		return applekit.FairPlayAccountKeys{}, errors.New("некорректный DSID в DRM-ключе")
+	}
+	userBytes, err := hex.DecodeString(strings.TrimSpace(doc.User))
+	if err != nil || len(userBytes) != 4 {
+		return applekit.FairPlayAccountKeys{}, errors.New("некорректное поле user в DRM-ключе")
+	}
+	user := binary.BigEndian.Uint32(userBytes)
+
+	out := applekit.FairPlayAccountKeys{
+		Dsid: dsid,
+		User: user,
+		Keys: make([]applekit.FairPlayKey, 0, len(doc.Keys)),
+	}
+	for _, item := range doc.Keys {
+		kb, err := hex.DecodeString(strings.TrimSpace(item.Key))
+		if err != nil || len(kb) != 16 {
+			clear(kb)
+			out.Clear()
+			return applekit.FairPlayAccountKeys{}, errors.New("некорректный 16-байтный model key в DRM-ключе")
+		}
+		var mk [16]byte
+		copy(mk[:], kb)
+		clear(kb)
+		out.Keys = append(out.Keys, applekit.FairPlayKey{
+			KeyId:    item.Id,
+			ModelKey: mk,
+		})
+	}
+	return out, nil
+}
+
+func encodePortableDrmExport(keys applekit.FairPlayAccountKeys, label string) (drmKeyExportDTO, error) {
+	sorted := make([]applekit.FairPlayKey, len(keys.Keys))
+	copy(sorted, keys.Keys)
+	defer func() {
+		for i := range sorted {
+			sorted[i].Clear()
+		}
+	}()
+	sort.Slice(sorted, func(i, j int) bool {
+		return sorted[i].KeyId < sorted[j].KeyId
+	})
+	var userBuf [4]byte
+	binary.BigEndian.PutUint32(userBuf[:], keys.User)
+	userHex := hex.EncodeToString(userBuf[:])
+	dsidStr := strconv.FormatUint(keys.Dsid, 10)
+
+	items := make([]portableKeyJSON, len(sorted))
+	for i, k := range sorted {
+		items[i] = portableKeyJSON{
+			Id:  k.KeyId,
+			Key: hex.EncodeToString(k.ModelKey[:]),
+		}
+	}
+	doc := portableDrmPayload{
+		V:     1,
+		Dsid:  dsidStr,
+		User:  userHex,
+		Keys:  items,
+		Label: strings.TrimSpace(label),
+	}
+	compact, err := json.Marshal(doc)
+	if err != nil {
+		return drmKeyExportDTO{}, err
+	}
+	defer clear(compact)
+	pretty, err := json.MarshalIndent(doc, "", "  ")
+	if err != nil {
+		return drmKeyExportDTO{}, err
+	}
+	defer clear(pretty)
+	return drmKeyExportDTO{
+		Token:    base64.StdEncoding.EncodeToString(compact),
+		Json:     string(pretty),
+		Dsid:     dsidStr,
+		UserHex:  userHex,
+		KeyCount: len(items),
+		Label:    doc.Label,
+	}, nil
+}
+
+func resolveFairPlayKeys(ctx context.Context, drmKeyToken string) (applekit.FairPlayAccountKeys, string, error) {
+	if strings.TrimSpace(drmKeyToken) != "" {
+		keys, err := decodePortableDrmToken(drmKeyToken)
+		if err != nil {
+			return applekit.FairPlayAccountKeys{}, "", err
+		}
+		return keys, "imported", nil
+	}
+
+	engine.mu.Lock()
+	client := engine.client
+	auth := engine.auth
+	if client == nil || auth == nil {
+		engine.mu.Unlock()
+		return applekit.FairPlayAccountKeys{}, "", errors.New("войдите в Apple Account во вкладке «Аккаунт» или вставьте FairPlay DRM-ключ")
+	}
+	owner := client.OwnerId()
+	if engine.drmKeys != nil && engine.drmKeysOwner == owner && len(engine.drmKeys.Keys) > 0 {
+		cached := cloneFairPlayKeys(*engine.drmKeys)
+		label := client.Account().Email
+		engine.mu.Unlock()
+		return cached, label, nil
+	}
+	label := client.Account().Email
+	engine.mu.Unlock()
+
+	keys, err := auth.FetchFairPlayKeys(ctx, client, "")
+	if err != nil {
+		if errors.Is(err, applekit.ErrMachineAuthorizationLimit) {
+			return applekit.FairPlayAccountKeys{}, "", errors.New("достигнут лимит Apple: авторизовано 5 компьютеров")
+		}
+		return applekit.FairPlayAccountKeys{}, "", err
+	}
+	_ = auth.SaveRegistration(client)
+
+	engine.mu.Lock()
+	if engine.client == client {
+		if engine.drmKeys != nil {
+			engine.drmKeys.Clear()
+		}
+		cloned := cloneFairPlayKeys(keys)
+		engine.drmKeys = &cloned
+		engine.drmKeysOwner = owner
+	}
+	engine.mu.Unlock()
+
+	return keys, label, nil
 }
 
 //export Appleseum_GetCatalogProgress
@@ -754,6 +955,257 @@ func Appleseum_UnbindIPA(srcPathC, dstPathC *C.char) *C.char {
 	if err != nil {
 		return encodeC(jsonResponse{Ok: false, Code: "repack_failed", Error: err.Error()})
 	}
+	dto, err := buildDetailsDTO(dst)
+	if err != nil {
+		return encodeC(jsonResponse{Ok: false, Code: "invalid_ipa", Error: err.Error()})
+	}
+	return encodeC(jsonResponse{Ok: true, Data: dto})
+}
+
+//export Appleseum_ExportDrmKey
+func Appleseum_ExportDrmKey() *C.char {
+	ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
+	defer cancel()
+
+	keys, label, err := resolveFairPlayKeys(ctx, "")
+	if err != nil {
+		return encodeC(jsonResponse{Ok: false, Code: failCode(err), Error: err.Error()})
+	}
+	defer keys.Clear()
+
+	dto, err := encodePortableDrmExport(keys, label)
+	if err != nil {
+		return encodeC(jsonResponse{Ok: false, Code: "drm_export_failed", Error: err.Error()})
+	}
+	return encodeC(jsonResponse{Ok: true, Data: dto})
+}
+
+//export Appleseum_ExportAccountIPA
+func Appleseum_ExportAccountIPA(srcPathC, dstPathC, drmKeyTokenC *C.char) *C.char {
+	src := C.GoString(srcPathC)
+	dst := C.GoString(dstPathC)
+	drmToken := C.GoString(drmKeyTokenC)
+
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
+	defer cancel()
+
+	if err := os.MkdirAll(filepath.Dir(dst), 0o700); err != nil {
+		return encodeC(jsonResponse{Ok: false, Code: "io_error", Error: err.Error()})
+	}
+
+	manifest, err := ipa.ReadPortableManifest(src)
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			details, inspErr := ipa.InspectDetails(src)
+			if inspErr == nil && len(details.Sinfs) > 0 {
+				if strings.TrimSpace(drmToken) == "" {
+					if _, err := ipa.RepackIpa(ctx, src, dst, ipa.RepackOptions{
+						CleanMetadata: true,
+						NormalizeZip:  true,
+						AllowInPlace:  src == dst,
+					}); err != nil {
+						return encodeC(jsonResponse{Ok: false, Code: "repack_failed", Error: err.Error()})
+					}
+					dto, err := buildDetailsDTO(dst)
+					if err != nil {
+						return encodeC(jsonResponse{Ok: false, Code: "invalid_ipa", Error: err.Error()})
+					}
+					return encodeC(jsonResponse{Ok: true, Data: dto})
+				}
+
+				srcKeys, _, srcKeyErr := resolveFairPlayKeys(ctx, "")
+				if srcKeyErr != nil {
+					return encodeC(jsonResponse{Ok: false, Code: failCode(srcKeyErr), Error: srcKeyErr.Error()})
+				}
+				defer srcKeys.Clear()
+
+				recipes := make([]ipa.PortableSinfRecipe, 0, len(details.Sinfs))
+				for _, s := range details.Sinfs {
+					recipe, ok, rErr := applekit.ExtractSinfRecipeFromKeys(s.Raw, srcKeys.User, srcKeys.Keys)
+					if rErr != nil {
+						return encodeC(jsonResponse{Ok: false, Code: "extract_sinf_failed", Error: rErr.Error()})
+					}
+					if !ok {
+						return encodeC(jsonResponse{Ok: false, Code: "drm_key_mismatch", Error: "Для перепривязки на чужой DRM-ключ сначала сделайте IPA «Переносимым» или войдите в исходный Apple Account."})
+					}
+					recipes = append(recipes, ipa.PortableSinfRecipe{
+						SinfPath:  s.Path,
+						InnerKey:  append([]byte(nil), recipe.InnerKey[:]...),
+						InnerIviv: append([]byte(nil), recipe.InnerIviv[:]...),
+						Righ:      append([]byte(nil), recipe.Righ...),
+					})
+					recipe.Clear()
+				}
+				manifest = ipa.PortableManifest{Version: 1, Sinfs: recipes}
+			} else {
+				return encodeC(jsonResponse{
+					Ok:    false,
+					Code:  "missing_portable_manifest",
+					Error: "В этом IPA нет AppleseumManifest.json и нет SINF-рецептов для синтеза.",
+				})
+			}
+		} else {
+			return encodeC(jsonResponse{Ok: false, Code: "invalid_portable_manifest", Error: err.Error()})
+		}
+	}
+	defer manifest.Clear()
+
+	keys, _, err := resolveFairPlayKeys(ctx, drmToken)
+	if err != nil {
+		return encodeC(jsonResponse{Ok: false, Code: failCode(err), Error: err.Error()})
+	}
+	defer keys.Clear()
+
+	targetKey, ok := applekit.SelectSynthesizeKey(keys.Keys)
+	if !ok {
+		return encodeC(jsonResponse{Ok: false, Code: "missing_drm_key", Error: "Не найден подходящий FairPlay-ключ для синтеза SINF."})
+	}
+
+	sinfs, err := ipa.SynthesizeSinfsFromManifest(manifest, keys.Dsid, keys.User, targetKey.KeyId, targetKey.ModelKey)
+	if err != nil {
+		return encodeC(jsonResponse{Ok: false, Code: "synthesize_failed", Error: err.Error()})
+	}
+	defer func() {
+		for _, body := range sinfs {
+			clear(body)
+		}
+	}()
+
+	workSrc := src
+	var tempNorm string
+	details, inspErr := ipa.InspectDetails(src)
+	if inspErr == nil && (details.MetadataPrivacy == ipa.MetadataAccount || details.NeedsZipNormalization || len(details.Sinfs) > 0) {
+		tf, err := os.CreateTemp(filepath.Dir(dst), ".norm-*")
+		if err != nil {
+			return encodeC(jsonResponse{Ok: false, Code: "io_error", Error: err.Error()})
+		}
+		tempNorm = tf.Name()
+		tf.Close()
+		defer os.Remove(tempNorm)
+
+		if _, err := ipa.RepackIpa(ctx, src, tempNorm, ipa.RepackOptions{
+			CleanMetadata: true,
+			RemoveSinfs:   true,
+			NormalizeZip:  true,
+		}); err != nil {
+			return encodeC(jsonResponse{Ok: false, Code: "repack_failed", Error: err.Error()})
+		}
+		workSrc = tempNorm
+	}
+
+	overlay, err := ipa.OpenSinfOverlay(workSrc, sinfs)
+	if err != nil && errors.Is(err, ipa.ErrOverlayNotTailContiguous) && tempNorm == "" {
+		tf, tErr := os.CreateTemp(filepath.Dir(dst), ".norm-*")
+		if tErr != nil {
+			return encodeC(jsonResponse{Ok: false, Code: "io_error", Error: tErr.Error()})
+		}
+		tempNorm = tf.Name()
+		tf.Close()
+		defer os.Remove(tempNorm)
+
+		if _, rErr := ipa.RepackIpa(ctx, src, tempNorm, ipa.RepackOptions{
+			CleanMetadata: true,
+			NormalizeZip:  true,
+		}); rErr != nil {
+			return encodeC(jsonResponse{Ok: false, Code: "repack_failed", Error: rErr.Error()})
+		}
+		overlay, err = ipa.OpenSinfOverlay(tempNorm, sinfs)
+	}
+	if err != nil {
+		return encodeC(jsonResponse{Ok: false, Code: "overlay_failed", Error: err.Error()})
+	}
+
+	outTmp, err := os.CreateTemp(filepath.Dir(dst), ".account-ipa-*")
+	if err != nil {
+		overlay.Close()
+		return encodeC(jsonResponse{Ok: false, Code: "io_error", Error: err.Error()})
+	}
+	outTmpName := outTmp.Name()
+	_, copyErr := io.Copy(outTmp, overlay)
+	closeOverlayErr := overlay.Close()
+	syncErr := outTmp.Sync()
+	closeOutErr := outTmp.Close()
+	if copyErr != nil || closeOverlayErr != nil || syncErr != nil || closeOutErr != nil {
+		os.Remove(outTmpName)
+		firstErr := errors.Join(copyErr, closeOverlayErr, syncErr, closeOutErr)
+		return encodeC(jsonResponse{Ok: false, Code: "io_error", Error: firstErr.Error()})
+	}
+	if err := os.Rename(outTmpName, dst); err != nil {
+		os.Remove(outTmpName)
+		return encodeC(jsonResponse{Ok: false, Code: "io_error", Error: err.Error()})
+	}
+
+	dto, err := buildDetailsDTO(dst)
+	if err != nil {
+		return encodeC(jsonResponse{Ok: false, Code: "invalid_ipa", Error: err.Error()})
+	}
+	return encodeC(jsonResponse{Ok: true, Data: dto})
+}
+
+//export Appleseum_MakePortableIPA
+func Appleseum_MakePortableIPA(srcPathC, dstPathC *C.char) *C.char {
+	src := C.GoString(srcPathC)
+	dst := C.GoString(dstPathC)
+
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
+	defer cancel()
+
+	details, err := ipa.InspectDetails(src)
+	if err != nil {
+		return encodeC(jsonResponse{Ok: false, Code: "invalid_ipa", Error: err.Error()})
+	}
+
+	var manifestBytes []byte
+	if details.PortableManifest != ipa.PortableValid {
+		if len(details.Sinfs) == 0 {
+			return encodeC(jsonResponse{Ok: false, Code: "missing_sinf", Error: "В IPA нет ни AppleseumManifest.json, ни SC_Info/*.sinf для создания переносимой копии."})
+		}
+		keys, _, err := resolveFairPlayKeys(ctx, "")
+		if err != nil {
+			return encodeC(jsonResponse{Ok: false, Code: failCode(err), Error: err.Error()})
+		}
+		defer keys.Clear()
+
+		recipes := make([]ipa.PortableSinfRecipe, 0, len(details.Sinfs))
+		for _, s := range details.Sinfs {
+			recipe, ok, err := applekit.ExtractSinfRecipeFromKeys(s.Raw, keys.User, keys.Keys)
+			if err != nil {
+				return encodeC(jsonResponse{Ok: false, Code: "extract_sinf_failed", Error: err.Error()})
+			}
+			if !ok {
+				return encodeC(jsonResponse{Ok: false, Code: "drm_key_mismatch", Error: "Текущий FairPlay-ключ не подходит к SINF этого IPA (возможно, приложение скачано с другого Apple Account)."})
+			}
+			recipes = append(recipes, ipa.PortableSinfRecipe{
+				SinfPath:  s.Path,
+				InnerKey:  append([]byte(nil), recipe.InnerKey[:]...),
+				InnerIviv: append([]byte(nil), recipe.InnerIviv[:]...),
+				Righ:      append([]byte(nil), recipe.Righ...),
+			})
+			recipe.Clear()
+		}
+
+		manifestBytes, err = ipa.EncodePortableManifest(recipes)
+		for i := range recipes {
+			clear(recipes[i].InnerKey)
+			clear(recipes[i].InnerIviv)
+			clear(recipes[i].Righ)
+		}
+		if err != nil {
+			return encodeC(jsonResponse{Ok: false, Code: "encode_manifest_failed", Error: err.Error()})
+		}
+		defer clear(manifestBytes)
+	}
+
+	if _, err := ipa.RepackIpa(ctx, src, dst, ipa.RepackOptions{
+		CleanMetadata:    true,
+		RemoveSinfs:      true,
+		PortableManifest: manifestBytes,
+		NormalizeZip:     true,
+		AllowInPlace:     src == dst,
+	}); err != nil {
+		return encodeC(jsonResponse{Ok: false, Code: "repack_failed", Error: err.Error()})
+	}
+
 	dto, err := buildDetailsDTO(dst)
 	if err != nil {
 		return encodeC(jsonResponse{Ok: false, Code: "invalid_ipa", Error: err.Error()})

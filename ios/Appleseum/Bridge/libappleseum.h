@@ -22,6 +22,9 @@ extern char* Appleseum_DownloadIPA(long long appId, char* versionId, char* outPa
 extern char* Appleseum_InspectIPA(char* path);
 extern char* Appleseum_RepackIPA(char* srcPath, char* dstPath, char* optsJSON);
 extern char* Appleseum_UnbindIPA(char* srcPath, char* dstPath);
+extern char* Appleseum_ExportDrmKey(void);
+extern char* Appleseum_ExportAccountIPA(char* srcPath, char* dstPath, char* drmKeyToken);
+extern char* Appleseum_MakePortableIPA(char* srcPath, char* dstPath);
 extern char* Appleseum_FetchStoreIndex(char* cacheDir);
 extern char* Appleseum_FetchStoreIcons(char* cacheDir);
 

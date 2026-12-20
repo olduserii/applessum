@@ -36,7 +36,7 @@ targets:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: io.github.hyperioncs.appleseum
         MARKETING_VERSION: "1.2.1"
-        CURRENT_PROJECT_VERSION: "2705"
+        CURRENT_PROJECT_VERSION: "2706"
         TARGETED_DEVICE_FAMILY: "1,2"
         SUPPORTS_XR_DESIGNED_FOR_IPHONE_IPAD: YES
         SWIFT_OBJC_BRIDGING_HEADER: Appleseum/Bridge/Appleseum-Bridging-Header.h

@@ -373,7 +373,7 @@ struct StoreView: View {
                     } header: {
                         Text("Appleseum Store · \\(filteredApps.count)")
                     } footer: {
-                        Text("Архивы из appleseum-store публикуются очищенными (index.v2.yaml). Настроить SINF или удалить AppleseumManifest.json можно перед экспортом во вкладке «Файлы IPA».")
+                        Text("Архивы из appleseum-store содержат AppleseumManifest.json без SINF. Перед установкой (например, через S0n1c) откройте «Файлы IPA» → «Экспорт .ipa» → «Для аккаунта», чтобы вшить SC_Info/*.sinf под ваш Apple Account.")
                     }
                 }
             }
@@ -510,6 +510,7 @@ struct StoreView: View {
     language: 'swift',
     summary: 'Вход через реальный applekit (GrandSlam SRP-6a + IDMS/ADI + uTLS + 2FA) с контрастными подписями в Dark Mode.',
     content: `import SwiftUI
+import UIKit
 
 struct AccountView: View {
     @Bindable var controller: AppController
@@ -527,6 +528,50 @@ struct AccountView: View {
                         LabeledContent("Apple ID", value: account.Email)
                         LabeledContent("Страна", value: account.Country)
                         LabeledContent("Storefront", value: account.StoreFront)
+                    }
+
+                    Section {
+                        if let keyInfo = controller.drmKeyInfo {
+                            LabeledContent("DSID", value: keyInfo.dsid)
+                            LabeledContent("User Key ID", value: keyInfo.userHex)
+                            LabeledContent("FairPlay ключей", value: "\\(keyInfo.keyCount)")
+
+                            Button {
+                                UIPasteboard.general.string = keyInfo.token
+                                controller.showToast("DRM-токен скопирован")
+                            } label: {
+                                Label("Скопировать DRM-токен (Base64)", systemImage: "doc.on.doc")
+                            }
+
+                            Button("Обновить DRM-ключ") {
+                                Task { await controller.loadDrmKey() }
+                            }
+                            .disabled(controller.isFetchingDrmKey)
+                        } else {
+                            Button {
+                                Task { await controller.loadDrmKey() }
+                            } label: {
+                                if controller.isFetchingDrmKey {
+                                    HStack(spacing: 8) {
+                                        ProgressView()
+                                        Text("Загрузка FairPlay DRM-ключа…")
+                                    }
+                                } else {
+                                    Label("Получить FairPlay DRM-ключ", systemImage: "key.fill")
+                                }
+                            }
+                            .disabled(controller.isFetchingDrmKey)
+                        }
+
+                        if let drmErr = controller.drmKeyError {
+                            Text(drmErr)
+                                .font(.footnote)
+                                .foregroundStyle(.red)
+                        }
+                    } header: {
+                        Text("FairPlay DRM-ключ (перенос)")
+                    } footer: {
+                        Text("Токен содержит публично переносимый FairPlay-ключ вашего аккаунта без пароля. Другой пользователь может вставить этот токен при экспорте IPA в режиме «Для аккаунта».")
                     }
 
                     Section {
@@ -631,6 +676,7 @@ struct AccountView: View {
     language: 'swift',
     summary: 'Библиотека IPA: живой прогресс/скорость/ETA, Отмена/Повтор, выбор режима SINF и метаданных до импорта и до экспорта, инспектор applekit/ipa, переименование (v1.2.1) и ShareLink.',
     content: `import SwiftUI
+import UIKit
 import UniformTypeIdentifiers
 
 struct DownloadsView: View {
@@ -641,11 +687,21 @@ struct DownloadsView: View {
     @State private var renameDraft = ""
     @State private var inspectingRecord: IPAArchiveRecord?
     @State private var exportingRecord: IPAArchiveRecord?
-    @State private var exportMode: IPAPackageMode = .keepAll
+    @State private var exportMode: IPAExportMode = .forAccount
+    @State private var exportUseCustomDrm = false
+    @State private var exportDrmToken = ""
     @State private var exportRemovePortable = false
     @State private var preparedExportURL: URL?
     @State private var isPreparingExport = false
     @State private var exportError: String?
+
+    private var missingForAccountTarget: Bool {
+        exportMode == .forAccount && (
+            exportUseCustomDrm
+                ? exportDrmToken.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                : controller.account == nil
+        )
+    }
 
     var body: some View {
         NavigationStack {
@@ -796,7 +852,15 @@ struct DownloadsView: View {
                 HStack(spacing: 8) {
                     if record.localIPAURL != nil {
                         Button {
-                            exportMode = record.metadataPrivacy == "account" ? .cleanMetadata : .keepAll
+                            if record.portableManifest == "valid" {
+                                exportMode = .forAccount
+                            } else if record.metadataPrivacy == "account" {
+                                exportMode = .cleanMetadata
+                            } else {
+                                exportMode = .original
+                            }
+                            exportUseCustomDrm = false
+                            exportDrmToken = ""
                             exportRemovePortable = false
                             preparedExportURL = nil
                             exportError = nil
@@ -883,7 +947,13 @@ struct DownloadsView: View {
                     }
                 }
 
-                Section("Действия RepackIpa") {
+                Section("Действия RepackIpa и FairPlay") {
+                    if rec.sinfCount > 0 && rec.portableManifest != "valid" {
+                        Button("Сделать переносимым (AppleseumManifest.json)") {
+                            inspectingRecord = nil
+                            Task { await controller.makePortable(id: rec.id) }
+                        }
+                    }
                     if rec.metadataPrivacy == "account" {
                         Button("Очистить iTunesMetadata.plist") {
                             inspectingRecord = nil
@@ -934,11 +1004,10 @@ struct DownloadsView: View {
 
                 Section {
                     Picker("Режим экспорта", selection: $exportMode) {
-                        ForEach(IPAPackageMode.allCases) { mode in
+                        ForEach(IPAExportMode.allCases) { mode in
                             Text(mode.shortTitle).tag(mode)
                         }
                     }
-                    .pickerStyle(.segmented)
                     .onChange(of: exportMode) { _, _ in
                         preparedExportURL = nil
                         exportError = nil
@@ -947,7 +1016,7 @@ struct DownloadsView: View {
                     Text(exportMode.title)
                         .font(.subheadline.weight(.medium))
 
-                    if rec.portableManifest != "absent" {
+                    if rec.portableManifest != "absent" && exportMode != .forAccount && exportMode != .portable {
                         Toggle("Удалить AppleseumManifest.json", isOn: $exportRemovePortable)
                             .onChange(of: exportRemovePortable) { _, _ in
                                 preparedExportURL = nil
@@ -958,9 +1027,50 @@ struct DownloadsView: View {
                     Text(exportMode.explanation)
                 }
 
+                if exportMode == .forAccount {
+                    Section("Целевой аккаунт для синтеза SINF") {
+                        Picker("Ключ FairPlay", selection: $exportUseCustomDrm) {
+                            Text("Текущий Apple ID").tag(false)
+                            Text("Чужой DRM-ключ").tag(true)
+                        }
+                        .pickerStyle(.segmented)
+                        .onChange(of: exportUseCustomDrm) { _, _ in
+                            preparedExportURL = nil
+                            exportError = nil
+                        }
+
+                        if exportUseCustomDrm {
+                            TextField("Вставьте Base64-токен или JSON DRM-ключа", text: $exportDrmToken, axis: .vertical)
+                                .font(.caption.monospaced())
+                                .textInputAutocapitalization(.never)
+                                .autocorrectionDisabled()
+                                .lineLimit(3...6)
+                                .onChange(of: exportDrmToken) { _, _ in
+                                    preparedExportURL = nil
+                                    exportError = nil
+                                }
+
+                            Button("Вставить из буфера обмена") {
+                                if let pasted = UIPasteboard.general.string {
+                                    exportDrmToken = pasted.trimmingCharacters(in: .whitespacesAndNewlines)
+                                }
+                            }
+                            .font(.subheadline)
+                        } else if let account = controller.account {
+                            Text("SINF будет синтезирован для \\(account.Email). На устройстве, куда ставится IPA (например, через S0n1c), этот аккаунт должен быть авторизован в App Store / Медиа и покупки.")
+                                .font(.footnote)
+                                .foregroundStyle(.secondary)
+                        } else {
+                            Text("Войдите в Apple Account во вкладке «Аккаунт» или переключитесь на «Чужой DRM-ключ».")
+                                .font(.footnote)
+                                .foregroundStyle(.orange)
+                        }
+                    }
+                }
+
                 if exportMode == .removeSinfs && rec.cryptId == 1 {
                     Section {
-                        Text("Этот бинарник зашифрован FairPlay (cryptId = 1). Удаление SC_Info/*.sinf убирает привязку к аккаунту, но не расшифровывает приложение — без валидного ключа FairPlay или переподписи оно не запустится на iOS.")
+                        Text("Этот бинарник зашифрован FairPlay (cryptId = 1). Удаление SC_Info/*.sinf убирает привязку к аккаунту, но не расшифровывает приложение — без синтеза SINF или переподписи оно не запустится на iOS.")
                             .font(.footnote)
                             .foregroundStyle(.orange)
                     }
@@ -981,7 +1091,7 @@ struct DownloadsView: View {
                                 .fontWeight(.semibold)
                                 .frame(maxWidth: .infinity)
                         }
-                    } else if exportMode == .keepAll && !exportRemovePortable, let origURL = rec.localIPAURL {
+                    } else if exportMode == .original && !exportRemovePortable, let origURL = rec.localIPAURL {
                         ShareLink(item: origURL) {
                             Label("Поделиться оригиналом .ipa", systemImage: "square.and.arrow.up")
                                 .fontWeight(.semibold)
@@ -991,11 +1101,13 @@ struct DownloadsView: View {
                         Button {
                             isPreparingExport = true
                             exportError = nil
+                            let tokenToUse = (exportMode == .forAccount && exportUseCustomDrm) ? exportDrmToken : ""
                             Task {
                                 do {
                                     preparedExportURL = try await controller.prepareExportFile(
                                         for: rec,
                                         mode: exportMode,
+                                        drmKeyToken: tokenToUse,
                                         removePortable: exportRemovePortable
                                     )
                                 } catch {
@@ -1007,19 +1119,19 @@ struct DownloadsView: View {
                             if isPreparingExport {
                                 HStack(spacing: 8) {
                                     ProgressView()
-                                    Text("Подготовка копии applekit/ipa…")
+                                    Text(exportMode == .forAccount ? "Синтез FairPlay SINF…" : "Подготовка копии applekit/ipa…")
                                 }
                                 .frame(maxWidth: .infinity)
                             } else {
-                                Text("Подготовить копию для экспорта")
+                                Text(exportMode == .forAccount ? "Синтезировать SINF и подготовить .ipa" : "Подготовить копию для экспорта")
                                     .fontWeight(.semibold)
                                     .frame(maxWidth: .infinity)
                             }
                         }
-                        .disabled(isPreparingExport)
+                        .disabled(isPreparingExport || missingForAccountTarget)
                     }
                 } footer: {
-                    Text("Оригинальный файл в библиотеке не изменяется: при очистке или удалении SINF создаётся отдельная копия.")
+                    Text("Оригинальный файл в библиотеке не изменяется: при синтезе SINF или очистке создаётся отдельная копия.")
                 }
             }
             .navigationTitle("Экспорт .ipa")
@@ -1060,7 +1172,7 @@ struct DownloadsView: View {
   <key>CFBundleShortVersionString</key>
   <string>1.2.1</string>
   <key>CFBundleVersion</key>
-  <string>2705</string>
+  <string>2706</string>
   <key>LSSupportsOpeningDocumentsInPlace</key>
   <true/>
   <key>UIFileSharingEnabled</key>

@@ -52,7 +52,7 @@ targets:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: io.github.hyperioncs.appleseum
         MARKETING_VERSION: "1.2.1"
-        CURRENT_PROJECT_VERSION: "2705"
+        CURRENT_PROJECT_VERSION: "2706"
         TARGETED_DEVICE_FAMILY: "1,2"
         SUPPORTS_XR_DESIGNED_FOR_IPHONE_IPAD: YES
         SWIFT_OBJC_BRIDGING_HEADER: Appleseum/Bridge/Appleseum-Bridging-Header.h
@@ -91,8 +91,9 @@ targets:
 - **История покупок и удалённых приложений**: \`client.Catalog\` (\`ph2.itunes.apple.com/settings\` + \`/purchaseHistory\`) с живым прогрессом синхронизации, обложками, фильтрами **Все / Удалённые / Активные** и выбором прошлых версий.
 - **Каталог Appleseum Store**: загрузка \`index.v2.zip\` (\`index.v2.yaml\`) и иконок \`icons.zip\`, все версии каждого приложения, поиск, категории и проверка SHA-256 после скачивания.
 - **Живой загрузчик с прогрессом**: полоса прогресса, скачано/всего МБ, реальная скорость (\`МБ/с\`), оценка оставшегося времени (ETA), таймер подключения, кнопки **Отменить** и **Повторить** как для Apple Account, так и для Appleseum Store.
-- **Выбор режима SINF и метаданных (до скачивания и до экспорта)**: для «Покупок», импорта и листа «Экспорт .ipa» можно выбрать: сохранить личную копию (SINF + метаданные аккаунта), очистить \`iTunesMetadata.plist\` (сохранив SINF) или удалить \`SC_Info/*.sinf\` и метаданные (\`applekit/ipa.RepackIpa\`). Экспорт создаёт временную копию и не затирает оригинал в библиотеке.
-- **Полный инспектор и перепаковка IPA**: \`applekit/ipa.InspectDetails\` (подпись, Team ID, сертификат, профиль, CryptID, SINF, \`AccountHint\`, \`MetadataPrivacy\`, \`PortableManifest\`, SHA-256) и \`applekit/ipa.RepackIpa\` (очистка метаданных, нормализация ZIP, удаление SINF), переименование записей (v1.2.1), экспорт через \`ShareLink\`.
+- **Выбор режима SINF и метаданных (до скачивания и до экспорта)**: для «Покупок», импорта и листа «Экспорт .ipa» можно выбрать: сохранить личную копию (SINF + метаданные), очистить \`iTunesMetadata.plist\` (сохранив SINF), создать переносимый архив с \`AppleseumManifest.json\`, или удалить \`SC_Info/*.sinf\`.
+- **Синтез FairPlay SINF для аккаунта (v1.2.1)**: экспорт в режиме **«Для аккаунта (вшить SINF)»** (\`Appleseum_ExportAccountIPA\`) синтезирует \`SC_Info/*.sinf\` из \`AppleseumManifest.json\` под активный Apple Account или вставленный FairPlay DRM-ключ (\`Appleseum_ExportDrmKey\`) с помощью \`applekit/ipa.SynthesizeSinfsFromManifest\` и \`OpenSinfOverlay\`, чтобы приложения из \`appleseum-store\` и переносимые \`.ipa\` запускались на iOS без вылета.
+- **Полный инспектор и перепаковка IPA**: \`applekit/ipa.InspectDetails\` (подпись, Team ID, сертификат, профиль, CryptID, SINF, \`AccountHint\`, \`MetadataPrivacy\`, \`PortableManifest\`, SHA-256) и \`applekit/ipa.RepackIpa\`, переименование записей (v1.2.1), экспорт через \`ShareLink\`.
 
 Локальный сервер и \`itms-services://\` полностью убраны.
 `,
@@ -279,9 +280,19 @@ struct IPADetails: Codable, Sendable {
     let certExpired: Bool
 }
 
+struct DrmKeyExportDTO: Codable, Sendable, Equatable {
+    let token: String
+    let json: String
+    let dsid: String
+    let userHex: String
+    let keyCount: Int
+    let label: String
+}
+
 enum IPAPackageMode: String, CaseIterable, Identifiable, Codable, Sendable {
     case keepAll
     case cleanMetadata
+    case portable
     case removeSinfs
 
     var id: String { rawValue }
@@ -290,6 +301,7 @@ enum IPAPackageMode: String, CaseIterable, Identifiable, Codable, Sendable {
         switch self {
         case .keepAll: return "Личная (с SINF)"
         case .cleanMetadata: return "Без метаданных"
+        case .portable: return "Переносимый"
         case .removeSinfs: return "Без SINF"
         }
     }
@@ -298,7 +310,8 @@ enum IPAPackageMode: String, CaseIterable, Identifiable, Codable, Sendable {
         switch self {
         case .keepAll: return "Личная копия (сохранить SINF и метаданные)"
         case .cleanMetadata: return "Очистить метаданные (оставить SINF)"
-        case .removeSinfs: return "Удалить SINF и метаданные (без DRM-привязки)"
+        case .portable: return "Переносимый IPA (AppleseumManifest.json)"
+        case .removeSinfs: return "Удалить SINF и метаданные (без привязки)"
         }
     }
 
@@ -308,8 +321,10 @@ enum IPAPackageMode: String, CaseIterable, Identifiable, Codable, Sendable {
             return "Сохраняет оригинальный iTunesMetadata.plist и SC_Info/*.sinf для установки под тем же Apple Account."
         case .cleanMetadata:
             return "Удаляет email, DSID и данные владельца из iTunesMetadata.plist, оставляя FairPlay SINF и нормализуя ZIP."
+        case .portable:
+            return "Извлекает рецепты FairPlay в AppleseumManifest.json, удаляет привязанный SINF и данные владельца — потом можно вшить SINF под любой Apple Account."
         case .removeSinfs:
-            return "Удаляет данные аккаунта и SC_Info/*.sinf. Внимание: зашифрованные приложения (cryptId = 1) не запустятся без ключа FairPlay или переподписи."
+            return "Удаляет данные аккаунта и SC_Info/*.sinf. Внимание: зашифрованные приложения (cryptId = 1) не запустятся без синтеза SINF или переподписи."
         }
     }
 
@@ -317,12 +332,58 @@ enum IPAPackageMode: String, CaseIterable, Identifiable, Codable, Sendable {
         switch self {
         case .keepAll: return "original"
         case .cleanMetadata: return "clean-meta"
+        case .portable: return "portable"
         case .removeSinfs: return "no-sinf"
         }
     }
 
     var cleanMetadataFlag: Bool { self != .keepAll }
-    var removeSinfsFlag: Bool { self == .removeSinfs }
+    var removeSinfsFlag: Bool { self == .removeSinfs || self == .portable }
+}
+
+enum IPAExportMode: String, CaseIterable, Identifiable, Sendable {
+    case forAccount
+    case portable
+    case cleanMetadata
+    case original
+    case removeSinfs
+
+    var id: String { rawValue }
+
+    var shortTitle: String {
+        switch self {
+        case .forAccount: return "Для аккаунта"
+        case .portable: return "Переносимый"
+        case .cleanMetadata: return "Без мет."
+        case .original: return "Оригинал"
+        case .removeSinfs: return "Без SINF"
+        }
+    }
+
+    var title: String {
+        switch self {
+        case .forAccount: return "Для аккаунта (вшить SC_Info/*.sinf)"
+        case .portable: return "Переносимый (AppleseumManifest.json)"
+        case .cleanMetadata: return "Очистить метаданные (оставить SINF)"
+        case .original: return "Исходный файл из библиотеки"
+        case .removeSinfs: return "Удалить SINF и метаданные"
+        }
+    }
+
+    var explanation: String {
+        switch self {
+        case .forAccount:
+            return "Синтезирует SC_Info/*.sinf из AppleseumManifest.json под ваш Apple Account (или вставленный DRM-ключ) и очищает лишние метаданные. Такой .ipa запускается на iOS после установки через S0n1c OTA."
+        case .portable:
+            return "Создаёт чистый архив с AppleseumManifest.json без SINF и данных аккаунта (как в appleseum-store)."
+        case .cleanMetadata:
+            return "Удаляет email и DSID владельца из iTunesMetadata.plist, оставляя текущий SINF и нормализуя ZIP."
+        case .original:
+            return "Отдаёт текущий .ipa из библиотеки без дополнительной перепаковки."
+        case .removeSinfs:
+            return "Удаляет данные аккаунта и SC_Info/*.sinf. Зашифрованные файлы (cryptId = 1) без синтеза SINF или переподписи на iOS не запустятся."
+        }
+    }
 }
 
 enum PackageState: String, Codable, Sendable {
@@ -870,6 +931,37 @@ enum AppleseumCoreBridge {
         }.value
     }
 
+    static func exportDrmKey() async throws -> DrmKeyExportDTO {
+        try await Task.detached(priority: .userInitiated) {
+            let raw = consumeCString(Appleseum_ExportDrmKey())
+            return try decodeResult(raw, as: DrmKeyExportDTO.self)
+        }.value
+    }
+
+    static func exportAccountIPA(srcPath: String, dstPath: String, drmKeyToken: String) async throws -> IPADetails {
+        try await Task.detached(priority: .userInitiated) {
+            let raw = withMutableCString(srcPath) { s in
+                withMutableCString(dstPath) { d in
+                    withMutableCString(drmKeyToken) { k in
+                        consumeCString(Appleseum_ExportAccountIPA(s, d, k))
+                    }
+                }
+            }
+            return try decodeResult(raw, as: IPADetails.self)
+        }.value
+    }
+
+    static func makePortableIPA(srcPath: String, dstPath: String) async throws -> IPADetails {
+        try await Task.detached(priority: .userInitiated) {
+            let raw = withMutableCString(srcPath) { s in
+                withMutableCString(dstPath) { d in
+                    consumeCString(Appleseum_MakePortableIPA(s, d))
+                }
+            }
+            return try decodeResult(raw, as: IPADetails.self)
+        }.value
+    }
+
     static func fetchStoreIndex(cacheDir: String) async throws -> [StoreCatalogApp] {
         try await Task.detached(priority: .userInitiated) {
             let raw = withMutableCString(cacheDir) { consumeCString(Appleseum_FetchStoreIndex($0)) }
@@ -905,6 +997,10 @@ final class AppController {
     var requiresTwoFactor = false
     var authError: String?
     var authErrorCode: String?
+
+    var drmKeyInfo: DrmKeyExportDTO?
+    var isFetchingDrmKey = false
+    var drmKeyError: String?
 
     var purchases: [AccountPurchase] = []
     var isPurchasesLoading = false
@@ -1037,8 +1133,26 @@ final class AppController {
         await vault.clearSession()
         account = nil
         purchases = []
+        drmKeyInfo = nil
+        drmKeyError = nil
         requiresTwoFactor = false
         authError = nil
+    }
+
+    func loadDrmKey() async {
+        guard account != nil else {
+            drmKeyError = "Сначала войдите в Apple Account."
+            return
+        }
+        isFetchingDrmKey = true
+        drmKeyError = nil
+        defer { isFetchingDrmKey = false }
+        do {
+            drmKeyInfo = try await AppleseumCoreBridge.exportDrmKey()
+            showToast("FairPlay DRM-ключ получен")
+        } catch {
+            drmKeyError = error.localizedDescription
+        }
     }
 
     /// Загружает ВСЕ покупки аккаунта (включая удалённые) через ph2.itunes.apple.com с прогрессом.
@@ -1175,6 +1289,16 @@ final class AppController {
                                     $0.speedBps = 0
                                 }
                                 details = try await AppleseumCoreBridge.inspectIPA(path: finalPath)
+                            } else if mode == .portable {
+                                self.updateArchive(id: id, persist: false) {
+                                    $0.state = .processing
+                                    $0.stageLabel = "Создание AppleseumManifest.json…"
+                                    $0.speedBps = 0
+                                }
+                                details = try await AppleseumCoreBridge.makePortableIPA(
+                                    srcPath: finalPath,
+                                    dstPath: finalPath
+                                )
                             } else {
                                 self.updateArchive(id: id, persist: false) {
                                     $0.state = .processing
@@ -1447,6 +1571,11 @@ final class AppController {
             let details: IPADetails
             if mode == .keepAll {
                 details = try await AppleseumCoreBridge.inspectIPA(path: destURL.path)
+            } else if mode == .portable {
+                details = try await AppleseumCoreBridge.makePortableIPA(
+                    srcPath: destURL.path,
+                    dstPath: destURL.path
+                )
             } else {
                 details = try await AppleseumCoreBridge.repackIPA(
                     srcPath: destURL.path,
@@ -1471,34 +1600,89 @@ final class AppController {
     }
 
     /// Создаёт копию IPA в нужном режиме перед экспортом (оригинал в библиотеке не изменяется).
-    func prepareExportFile(for record: IPAArchiveRecord, mode: IPAPackageMode, removePortable: Bool = false) async throws -> URL {
+    func prepareExportFile(
+        for record: IPAArchiveRecord,
+        mode: IPAExportMode,
+        drmKeyToken: String = "",
+        removePortable: Bool = false
+    ) async throws -> URL {
         guard let srcURL = record.localIPAURL else {
             throw EngineCallError(code: "missing_file", message: "Файл IPA не найден.")
         }
-        if mode == .keepAll && !removePortable {
+        if mode == .original && !removePortable {
             return srcURL
         }
         let exportDir = FileManager.default.temporaryDirectory.appendingPathComponent("AppleseumExports", isDirectory: true)
         try FileManager.default.createDirectory(at: exportDir, withIntermediateDirectories: true)
 
-        let suffix = removePortable ? "\\(mode.fileSuffix)-no-manifest" : mode.fileSuffix
+        let trimmedToken = drmKeyToken.trimmingCharacters(in: .whitespacesAndNewlines)
+        let baseSuffix: String
+        switch mode {
+        case .forAccount:
+            baseSuffix = trimmedToken.isEmpty ? "account" : "custom-drm"
+        case .portable:
+            baseSuffix = "portable"
+        case .cleanMetadata:
+            baseSuffix = "clean-meta"
+        case .original:
+            baseSuffix = "original"
+        case .removeSinfs:
+            baseSuffix = "no-sinf"
+        }
+        let suffix = (removePortable && mode != .portable) ? "\\(baseSuffix)-no-manifest" : baseSuffix
         let dstName = "\\(sanitizeFilename(record.displayName))-v\\(sanitizeFilename(record.version))-\\(suffix).ipa"
         let dstURL = exportDir.appendingPathComponent(dstName)
         if FileManager.default.fileExists(atPath: dstURL.path) {
             try FileManager.default.removeItem(at: dstURL)
         }
 
-        _ = try await AppleseumCoreBridge.repackIPA(
-            srcPath: srcURL.path,
-            dstPath: dstURL.path,
-            options: RepackOptionsDTO(
-                cleanMetadata: mode.cleanMetadataFlag,
-                removeSinfs: mode.removeSinfsFlag,
-                removePortable: removePortable,
-                normalizeZip: true
+        switch mode {
+        case .forAccount:
+            _ = try await AppleseumCoreBridge.exportAccountIPA(
+                srcPath: srcURL.path,
+                dstPath: dstURL.path,
+                drmKeyToken: trimmedToken
             )
-        )
+        case .portable:
+            _ = try await AppleseumCoreBridge.makePortableIPA(
+                srcPath: srcURL.path,
+                dstPath: dstURL.path
+            )
+        case .cleanMetadata, .original, .removeSinfs:
+            _ = try await AppleseumCoreBridge.repackIPA(
+                srcPath: srcURL.path,
+                dstPath: dstURL.path,
+                options: RepackOptionsDTO(
+                    cleanMetadata: mode != .original,
+                    removeSinfs: mode == .removeSinfs,
+                    removePortable: removePortable,
+                    normalizeZip: true
+                )
+            )
+        }
         return dstURL
+    }
+
+    func makePortable(id: UUID) async {
+        guard let target = archives.first(where: { $0.id == id }),
+              let url = target.localIPAURL else { return }
+        updateArchive(id: id, persist: false) {
+            $0.state = .processing
+            $0.stageLabel = "Создание AppleseumManifest.json…"
+        }
+        do {
+            let details = try await AppleseumCoreBridge.makePortableIPA(
+                srcPath: url.path,
+                dstPath: url.path
+            )
+            applyDetails(details, to: id, url: url)
+            showToast("Создана переносимая копия")
+        } catch {
+            updateArchive(id: id) {
+                $0.state = .ready
+                $0.errorMessage = error.localizedDescription
+            }
+        }
     }
 
     func repackArchive(
